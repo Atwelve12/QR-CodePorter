@@ -1,7 +1,7 @@
 import { formatBytes, toHex, utf8DecodeStrict, utf8Encode } from '../lib/bytes';
 import { encodeBytes, matrixToSvg, type QrMatrix } from '../lib/qr';
 import { readOfferCode, packSignal, unpackSignal, normalizeSignalCode } from '../lib/signal';
-import { createPeerConnection, localSdp, waitForIceComplete } from '../lib/rtc';
+import { createPeerConnection, detectConnectionPath, localSdp, waitForIceComplete, type ConnectionPath } from '../lib/rtc';
 import { Porter } from '../lib/porter';
 import { CameraScanner, decodeImageFile, type ScanResult } from '../lib/scan';
 import { copyText, must, setChip, setText } from '../lib/ui';
@@ -38,6 +38,7 @@ let sasValue: string | null = null;
 let answerCode = '';
 let currentScan: ScanResult | null = null;
 let torchOn = false;
+let connectionPath: ConnectionPath = 'unknown';
 
 const debugEnabled =
   import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
@@ -171,7 +172,8 @@ async function pairWithOffer(rawOffer: string): Promise<void> {
 
   setChip('#pairChip', '正在建立直连…', 'busy');
 
-  pc = createPeerConnection();
+  // 电脑端配置的 TURN 会随 offer 一起传过来，手机无需再填
+  pc = createPeerConnection(envelope.turn ?? []);
   pc.ondatachannel = (event) => {
     attachChannel(event.channel);
   };
@@ -189,7 +191,11 @@ async function pairWithOffer(rawOffer: string): Promise<void> {
   pairReady.hidden = false;
 
   setChip('#pairChip', '应答码已就绪', 'ok');
-  setPairHint('把上面的应答码给电脑端扫描，然后点下面开启摄像头扫码。');
+  setPairHint(
+    envelope.turn?.length
+      ? '本次配对已启用 TURN 中继，跨网络也能连接。把上面的应答码给电脑端扫描吧。'
+      : '把上面的应答码给电脑端扫描，然后点下面开启摄像头扫码。',
+  );
 }
 
 function attachChannel(channel: RTCDataChannel): void {
@@ -199,6 +205,16 @@ function attachChannel(channel: RTCDataChannel): void {
     setChip('#linkChip', '已连接', 'ok');
     setChip('#pairChip', '配对成功', 'ok');
     setPairHint('已与电脑建立加密直连，开始扫描目标二维码吧。');
+
+    const current = pc;
+    if (!current) return;
+    void detectConnectionPath(current).then((path) => {
+      if (!connected) return;
+      connectionPath = path;
+      if (path === 'unknown') return;
+      const label = path === 'relay' ? '中继' : '直连';
+      setChip('#linkChip', `已连接 · ${label}`, 'ok');
+    });
   };
   porter.onsas = (sas) => {
     sasValue = sas;
@@ -312,6 +328,15 @@ function installDebugApi(): void {
     },
     get sas(): string | null {
       return sasValue;
+    },
+    get iceServers(): string[] {
+      const servers = pc?.getConfiguration().iceServers ?? [];
+      return servers.flatMap((server) =>
+        Array.isArray(server.urls) ? server.urls : [server.urls],
+      );
+    },
+    get path(): ConnectionPath {
+      return connectionPath;
     },
     get lastScan(): { length: number; binary: boolean; version: number } | null {
       return currentScan

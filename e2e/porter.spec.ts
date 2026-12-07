@@ -9,6 +9,8 @@ declare global {
       lastBytes: Uint8Array | null;
       svg: string;
       sas: string | null;
+      iceServers: string[];
+      turn: unknown[];
       acceptAnswer: (code: string) => Promise<void>;
       sendBytes: (bytes: number[]) => Promise<void>;
       verify: () => Promise<boolean>;
@@ -34,6 +36,20 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
   expect(offerMarkup).toContain('crispEdges');
   expect(offerMarkup).toContain('viewBox=');
 
+  // 配置一个 TURN 中继（跨网络场景），手机端应自动继承同一组 ICE 配置
+  await pcPage.locator('#turnBox summary').click();
+  await pcPage.fill('#turnUrl', 'turn:127.0.0.1:3478');
+  await pcPage.fill('#turnUser', 'demo');
+  await pcPage.fill('#turnPass', 'demo-pass');
+  const codeBeforeTurn = offerCode;
+  await pcPage.click('#saveTurn');
+  await expect
+    .poll(() => pcPage.evaluate(() => window.__porter.offerCode), { timeout: 30_000 })
+    .not.toBe(codeBeforeTurn);
+
+  const turnOfferCode = await pcPage.evaluate(() => window.__porter.offerCode);
+  expect(turnOfferCode).toMatch(/^v1\.[zp]\./);
+
   // 手机用窄视口，顺便验证响应式布局
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -44,10 +60,14 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
   const phonePage = await phoneContext.newPage();
 
   try {
-    await phonePage.goto(`/phone.html?debug=1#o=${offerCode}`);
+    await phonePage.goto(`/phone.html?debug=1#o=${turnOfferCode}`);
     await phonePage.waitForFunction(() => Boolean(window.__porter?.answerCode), undefined, {
       timeout: 30_000,
     });
+
+    // 手机端 ICE 配置里应包含电脑端下发的 TURN 地址
+    const phoneIceServers = await phonePage.evaluate(() => window.__porter.iceServers);
+    expect(phoneIceServers).toContain('turn:127.0.0.1:3478');
 
     const answerCode = await phonePage.evaluate(() => window.__porter.answerCode);
     expect(answerCode).toMatch(/^v1\.[zp]\./);

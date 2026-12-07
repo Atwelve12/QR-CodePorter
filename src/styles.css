@@ -439,6 +439,22 @@ code,
   align-items: end;
 }
 
+.turn-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.turn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.turn-form .scan-controls {
+  margin-top: 0;
+}
+
 .field {
   display: grid;
   gap: 6px;

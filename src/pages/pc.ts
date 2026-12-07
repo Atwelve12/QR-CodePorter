@@ -6,7 +6,15 @@ import {
 } from '../lib/bytes';
 import { encodeBytes, matrixToPngBlob, matrixToSvg, type Ecc, type QrMatrix, drawMatrix } from '../lib/qr';
 import { buildPhoneUrl, normalizeSignalCode, packSignal, unpackSignal } from '../lib/signal';
-import { createPeerConnection, localSdp, waitForIceComplete } from '../lib/rtc';
+import {
+  createPeerConnection,
+  detectConnectionPath,
+  localSdp,
+  waitForIceComplete,
+  type ConnectionPath,
+  type TurnConfig,
+} from '../lib/rtc';
+import { describeTurn, loadTurn, parseTurnInput, saveTurn } from '../lib/turn';
 import { Porter, type PorterPayload } from '../lib/porter';
 import { CameraScanner, decodeImageData } from '../lib/scan';
 import {
@@ -62,6 +70,8 @@ let camera: CameraScanner | null = null;
 let offerCode = '';
 let connected = false;
 let currentEcc: Ecc = 'M';
+let turnServers: TurnConfig[] = [];
+let connectionPath: ConnectionPath = 'unknown';
 let matrix: QrMatrix | null = null;
 let svgMarkup = '';
 let lastPayload: PorterPayload | null = null;
@@ -93,8 +103,51 @@ function encodeScannable(text: string): QrMatrix {
 }
 
 async function boot(): Promise<void> {
+  applyStoredTurn();
   wireUi();
   await startPairing();
+}
+
+function applyStoredTurn(): void {
+  const stored = loadTurn();
+  turnServers = stored ? [stored] : [];
+  $<HTMLInputElement>('#turnUrl').value = stored?.urls.join(' ') ?? '';
+  $<HTMLInputElement>('#turnUser').value = stored?.username ?? '';
+  $<HTMLInputElement>('#turnPass').value = stored?.credential ?? '';
+  updateTurnState();
+}
+
+function updateTurnState(): void {
+  setText('#turnState', describeTurn(turnServers[0] ?? null));
+}
+
+function saveTurnFromUi(): void {
+  const config = parseTurnInput({
+    urls: $<HTMLInputElement>('#turnUrl').value,
+    username: $<HTMLInputElement>('#turnUser').value,
+    credential: $<HTMLInputElement>('#turnPass').value,
+  });
+
+  saveTurn(config);
+  turnServers = config ? [config] : [];
+  updateTurnState();
+  hint(
+    config
+      ? 'TURN 中继已保存，并已重新生成配对码（手机端会自动继承同一组配置）。'
+      : '未填写 TURN 地址，已回到仅 STUN 直连模式。',
+  );
+  void startPairing();
+}
+
+function clearTurn(): void {
+  saveTurn(null);
+  turnServers = [];
+  $<HTMLInputElement>('#turnUrl').value = '';
+  $<HTMLInputElement>('#turnUser').value = '';
+  $<HTMLInputElement>('#turnPass').value = '';
+  updateTurnState();
+  hint('已清除 TURN，仅使用 STUN 直连。');
+  void startPairing();
 }
 
 function wireUi(): void {
@@ -156,6 +209,16 @@ function wireUi(): void {
   buttons.regenerate.addEventListener('click', () => {
     void startPairing();
   });
+
+  $<HTMLButtonElement>('#saveTurn').addEventListener('click', () => {
+    try {
+      saveTurnFromUi();
+    } catch (error) {
+      hint(error instanceof Error ? error.message : 'TURN 配置无效', 'error');
+    }
+  });
+
+  $<HTMLButtonElement>('#clearTurn').addEventListener('click', clearTurn);
 }
 
 async function startPairing(): Promise<void> {
@@ -166,7 +229,7 @@ async function startPairing(): Promise<void> {
   offerQr.innerHTML = '<div class="qr-loading">正在生成配对二维码…</div>';
 
   try {
-    pc = createPeerConnection();
+    pc = createPeerConnection(turnServers);
     const channel = pc.createDataChannel('porter', { ordered: true });
     porter = new Porter(channel, 'pc');
     bindPorter(porter);
@@ -174,7 +237,10 @@ async function startPairing(): Promise<void> {
       const state = pc?.connectionState;
       if (state === 'failed') {
         setLink('error', '直连失败');
-        hint('直连失败：两端网络可能无法穿透 NAT，试试同一 Wi-Fi 或重新生成配对码。', 'error');
+        hint(
+          '直连失败：两端网络无法穿透 NAT。若手机与电脑不在同一 Wi-Fi，请在下方「跨网络？配置 TURN 中继」填一个 TURN 服务器，保存后重新扫新的配对码。',
+          'error',
+        );
       }
       if (state === 'disconnected') setLink('warn', '连接中断');
     };
@@ -183,16 +249,19 @@ async function startPairing(): Promise<void> {
     await pc.setLocalDescription(offer);
     await waitForIceComplete(pc);
 
-    const packed = await packSignal('offer', localSdp(pc));
+    const packed = await packSignal('offer', localSdp(pc), {
+      turn: turnServers.length > 0 ? turnServers : undefined,
+    });
     offerCode = packed.code;
     offerCodeEl.value = offerCode;
 
     const url = buildPhoneUrl(offerCode);
     renderSvgInto(offerQr, encodeScannable(url), 8);
 
+    const turnNote = turnServers.length > 0 ? '，已附带 TURN 中继' : '';
     setChip('#offerChip', '配对码已就绪 · 等待手机扫描', 'ok');
     hint(
-      `已生成自包含配对码（SDP ${packed.stats.jsonBytes} B → 码 ${packed.stats.packedBytes} B，${packed.stats.candidates} 个候选）。`,
+      `已生成自包含配对码（SDP ${packed.stats.jsonBytes} B → 码 ${packed.stats.packedBytes} B，${packed.stats.candidates} 个候选${turnNote}）。`,
     );
   } catch (error) {
     setChip('#offerChip', '生成失败', 'error');
@@ -204,7 +273,22 @@ function bindPorter(instance: Porter): void {
   instance.onopen = () => {
     connected = true;
     setLink('ok', '已连接 · 等待手机扫码');
-    hint('加密直连已建立。现在用手机扫描要搬运的二维码。');
+    hint('加密通道已建立。现在用手机扫描要搬运的二维码。');
+
+    const current = pc;
+    if (!current) return;
+    void detectConnectionPath(current).then((path) => {
+      if (!connected) return;
+      connectionPath = path;
+      if (path === 'unknown') return;
+      const label = path === 'relay' ? '中继' : '直连';
+      setLink('ok', `已连接 · ${label}`);
+      hint(
+        path === 'relay'
+          ? '当前通过 TURN 中继转发（内容仍是端到端加密的）。'
+          : '当前为点对点直连，数据不经过任何服务器。',
+      );
+    });
   };
   instance.onsas = (sas) => {
     sasValue.textContent = sas;
@@ -409,6 +493,7 @@ function teardown(): void {
     /* 忽略重复关闭 */
   }
   pc = null;
+  connectionPath = 'unknown';
   setText('#sasValue', '----');
   sasBox.hidden = true;
 }
@@ -430,6 +515,15 @@ function installDebugApi(): void {
     },
     get svg(): string {
       return svgMarkup;
+    },
+    get turn(): TurnConfig[] {
+      return turnServers.map((entry) => ({
+        ...entry,
+        urls: [...entry.urls],
+      }));
+    },
+    get path(): ConnectionPath {
+      return connectionPath;
     },
     acceptAnswer: (code: string) => acceptAnswer(code),
     verify: async (): Promise<boolean> => {

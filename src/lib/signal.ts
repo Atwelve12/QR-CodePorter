@@ -6,6 +6,7 @@
 
 import { base64UrlDecode, base64UrlEncode, utf8Encode } from './bytes';
 import { compactSdp, countCandidates, isValidSdp } from './sdp';
+import type { TurnConfig } from './rtc';
 
 export type SignalKind = 'offer' | 'answer';
 
@@ -14,6 +15,8 @@ export interface SignalEnvelope {
   kind: SignalKind;
   /** 完整 SDP，`unpackSignal` 会做结构校验 */
   sdp: string;
+  /** 电脑端配置的 TURN 中继，随 offer 一起传给手机（手机自动继承） */
+  turn?: TurnConfig[];
 }
 
 export interface PackStats {
@@ -54,11 +57,58 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
   return transform(bytes, new DecompressionStream('deflate-raw'));
 }
 
-export async function packSignal(kind: SignalKind, sdp: string): Promise<{ code: string; stats: PackStats }> {
+export interface PackOptions {
+  /** 仅 offer 会携带：手机端解析后使用同一组 TURN */
+  turn?: TurnConfig[];
+}
+
+const TURN_URL_PATTERN = /^turns?:\S+$/i;
+
+/** 校验来自配对码的 TURN 配置，避免把任意地址拉进 ICE。 */
+export function sanitizeTurn(value: unknown): TurnConfig[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) throw new Error('配对码中的 TURN 配置无效');
+
+  const result: TurnConfig[] = [];
+  for (const item of value.slice(0, 2)) {
+    if (!item || typeof item !== 'object') throw new Error('配对码中的 TURN 配置无效');
+    const record = item as { urls?: unknown; username?: unknown; credential?: unknown };
+    const rawUrls = Array.isArray(record.urls) ? record.urls : [record.urls];
+    const urls = rawUrls
+      .filter((url): url is string => typeof url === 'string')
+      .map((url) => url.trim())
+      .filter((url) => TURN_URL_PATTERN.test(url) && url.length <= 200);
+
+    if (urls.length === 0) throw new Error('配对码中的 TURN 地址无效');
+    if (typeof record.username === 'string' && record.username.length > 100) {
+      throw new Error('配对码中的 TURN 用户名过长');
+    }
+    if (typeof record.credential === 'string' && record.credential.length > 100) {
+      throw new Error('配对码中的 TURN 密码过长');
+    }
+
+    result.push({
+      urls,
+      ...(typeof record.username === 'string' && record.username ? { username: record.username } : {}),
+      ...(typeof record.credential === 'string' && record.credential
+        ? { credential: record.credential }
+        : {}),
+    });
+  }
+
+  return result.length > 0 ? result : undefined;
+}
+
+export async function packSignal(
+  kind: SignalKind,
+  sdp: string,
+  options: PackOptions = {},
+): Promise<{ code: string; stats: PackStats }> {
   const compact = compactSdp(sdp);
   if (!isValidSdp(compact)) throw new Error('生成的 SDP 不完整，无法配对');
 
-  const payload: SignalEnvelope = { v: 1, kind, sdp: compact };
+  const turn = kind === 'offer' ? sanitizeTurn(options.turn) : undefined;
+  const payload: SignalEnvelope = { v: 1, kind, sdp: compact, ...(turn ? { turn } : {}) };
   const json = utf8Encode(JSON.stringify(payload));
   const compressed = await deflateRaw(json);
   const body = compressed ?? json;
@@ -96,8 +146,9 @@ export async function unpackSignal(rawCode: string): Promise<SignalEnvelope> {
     throw new Error('配对码内容无效');
   }
   if (!isValidSdp(envelope.sdp)) throw new Error('配对码中的 SDP 不完整');
+  const turn = sanitizeTurn(envelope.turn);
 
-  return envelope as SignalEnvelope;
+  return { ...(envelope as SignalEnvelope), ...(turn ? { turn } : {}) };
 }
 
 /** 允许粘贴：完整 URL、带 #o= 的链接、带空白的配对码。 */

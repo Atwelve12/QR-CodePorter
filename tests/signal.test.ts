@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { buildPhoneUrl, normalizeSignalCode, packSignal, unpackSignal } from '../src/lib/signal';
 import { compactSdp, countCandidates, isValidSdp } from '../src/lib/sdp';
+import { base64UrlEncode, utf8Encode } from '../src/lib/bytes';
 
 const FINGERPRINT =
   '5C:1A:39:8E:4F:2B:6D:70:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:12:34:56:78:9A:BC:DE:F0';
+
+const TURN = [
+  {
+    urls: ['turn:turn.example.com:3478', 'turns:turn.example.com:5349'],
+    username: 'demo',
+    credential: 'demo-pass',
+  },
+];
 
 const SDP = [
   'v=0',
@@ -88,6 +97,47 @@ describe('二维码信令打包', () => {
     const { code } = await packSignal('offer', SDP);
     const broken = `${code.slice(0, -6)}AAAAA`;
     await expect(unpackSignal(broken)).rejects.toThrow();
+  });
+});
+
+describe('TURN 中继随配对码传递', () => {
+  it('offer 携带 TURN，解包后原样保留', async () => {
+    const { code } = await packSignal('offer', SDP, { turn: TURN });
+    const envelope = await unpackSignal(code);
+    expect(envelope.turn).toEqual(TURN);
+  });
+
+  it('answer 不携带 TURN（电脑端已有配置）', async () => {
+    const { code } = await packSignal('answer', SDP, { turn: TURN });
+    const envelope = await unpackSignal(code);
+    expect(envelope.turn).toBeUndefined();
+  });
+
+  it('带 TURN 的配对码仍能放进单张二维码', async () => {
+    const { code } = await packSignal('offer', SDP, { turn: TURN });
+    expect(code.length).toBeLessThan(1000);
+  });
+
+  it('拒绝非 turn:/turns: 的地址', async () => {
+    const payload = {
+      v: 1,
+      kind: 'offer',
+      sdp: compactSdp(SDP),
+      turn: [{ urls: ['http://evil.example'] }],
+    };
+    const code = `v1.p.${base64UrlEncode(utf8Encode(JSON.stringify(payload)))}`;
+    await expect(unpackSignal(code)).rejects.toThrow(/TURN/);
+  });
+
+  it('TURN 地址过长时拒绝', async () => {
+    const payload = {
+      v: 1,
+      kind: 'offer',
+      sdp: compactSdp(SDP),
+      turn: [{ urls: [`turn:${'a'.repeat(300)}`] }],
+    };
+    const code = `v1.p.${base64UrlEncode(utf8Encode(JSON.stringify(payload)))}`;
+    await expect(unpackSignal(code)).rejects.toThrow(/TURN/);
   });
 });
 

@@ -80,6 +80,40 @@
               <p class="hint" id="pairHint">
                 电脑没有摄像头？让手机复制应答码，发到电脑上粘贴到上面即可。
               </p>
+
+              <details class="code-box" id="turnBox">
+                <summary>跨网络？配置 TURN 中继（可选）</summary>
+                <div class="turn-form">
+                  <label class="field">
+                    <span>TURN 地址（多个用空格分隔）</span>
+                    <input
+                      id="turnUrl"
+                      type="text"
+                      placeholder="turn:turn.example.com:3478"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <div class="turn-row">
+                    <label class="field">
+                      <span>用户名</span>
+                      <input id="turnUser" type="text" autocomplete="off" />
+                    </label>
+                    <label class="field">
+                      <span>密码</span>
+                      <input id="turnPass" type="password" autocomplete="off" />
+                    </label>
+                  </div>
+                  <div class="scan-controls">
+                    <button class="btn btn--tiny" id="saveTurn" type="button">
+                      保存并重新生成配对码
+                    </button>
+                    <button class="btn btn--tiny" id="clearTurn" type="button">清除</button>
+                  </div>
+                  <p class="hint" id="turnState">未启用 · 仅 STUN 直连（适合同一 Wi-Fi）</p>
+                </div>
+              </details>
+
               <div class="scan-controls">
                 <button class="btn btn--ghost" id="regenerate" type="button">重新生成配对码</button>
               </div>
