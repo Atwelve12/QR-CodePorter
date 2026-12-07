@@ -1,0 +1,202 @@
+# QR-CodePorter · 二维码搬运工
+
+手机扫码 → 浏览器 P2P 二进制直传 → 电脑端矢量重绘清晰二维码。
+
+全程在浏览器里完成，不需要下载 App，不需要后端服务器，整站是纯静态文件，可以直接部署到 **GitHub Pages**。
+
+![电脑端](docs/screenshots/pc-render.png)
+
+---
+
+## 它解决什么问题
+
+很多场合你会得到一张「看得见、但不够清晰」的二维码：纸质传单上的小码、别人屏幕上的截图、投影仪上的会议码。
+你想把它放大、打印、存档，或者提取里面真正的内容——但截图放大就糊，重新生成又可能改变原始字节。
+
+QR-CodePorter 的做法是：
+
+1. **手机只做「哑扫描器」**：用浏览器摄像头识别二维码，取 `rawBytes` / `binaryData`，**不取** 经过 UTF-8 解码的文本；
+2. **传输走原生二进制**：WebRTC DataChannel 设置 `binaryType = "arraybuffer"`，直接发送 `Uint8Array`，**不做 Base64**；
+3. **电脑端矢量重绘**：把原始字节重新按 Byte 模式编码，用 SVG 画出来——任意缩放、任意高分屏都锐利。
+
+中间任何一步都没有「字符串中转」和「位图放大」，所以字节不会变，清晰度也不会丢。
+
+---
+
+## 在线体验
+
+部署到 GitHub Pages 后：
+
+- 电脑打开 `https://<你的用户名>.github.io/QR-CodePorter/pc.html`
+- 手机用系统相机扫描电脑上的配对码，会直接打开手机端并自动配对
+- 手机扫描任意二维码 → 点「发送到电脑」→ 电脑端立即以 SVG 重绘
+
+> 摄像头受浏览器安全策略限制，必须运行在 **HTTPS 或 localhost**。GitHub Pages 默认 HTTPS，正好满足。
+
+---
+
+## 工作原理
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant PC as 电脑端 pc.html
+    participant Phone as 手机端 phone.html
+
+    PC->>PC: createOffer() + 等待 ICE 收集完成
+    PC-->>Phone: 配对二维码（内含 phone.html#o=压缩后的 SDP）
+    Phone->>Phone: 解析 offer，createAnswer() + 收集 ICE
+    Phone-->>PC: 应答码二维码（电脑摄像头扫描，或复制粘贴）
+    PC->>Phone: setRemoteDescription(answer)
+    Note over PC,Phone: DTLS 加密的 DataChannel 建立（P2P 直连）
+    Phone->>PC: [0x01][原始字节…] 分片 + SHA-256
+    PC->>Phone: 校验通过 ACK
+    PC->>PC: 重新编码 → SVG 渲染 → 回读自检
+```
+
+### 配对：二维码就是信令
+
+WebRTC 需要交换 SDP，而 SDP 又长又啰嗦。这里做了两件事把它塞进二维码：
+
+1. **精简 SDP**：只保留 `ice-ufrag / ice-pwd / fingerprint / setup / candidate` 等必需行，丢掉 TCP 候选与 relay 候选；
+2. **deflate 压缩 + base64url**：常见的 DataChannel-only SDP 压缩后约 400–600 字节，二维码版本约 15–20，手机/电脑摄像头都能稳定识读。
+
+配对码格式：
+
+```
+v1.z.<base64url(deflate-raw(JSON))>   # 支持压缩时
+v1.p.<base64url(JSON)>                # 浏览器不支持 CompressionStream 时
+```
+
+因此**不需要任何信令服务器**：配对二维码由电脑显示，手机扫；应答码由手机显示，电脑扫（或粘贴）。整个过程没有第三方参与，也没有房间号可以被猜。
+
+### 传输：二进制帧协议
+
+| 方向 | 内容 | 说明 |
+| --- | --- | --- |
+| 控制 | `{"t":"hi","n":...}` / `meta` / `end` / `ok` / `err` | JSON 字符串，走 DataChannel 文本帧 |
+| 数据 | `[0x01][payload…]` | 16 KiB 分片，带缓冲水位控制 |
+| 校验 | 头部 meta 里的 `sha256` + 接收端回 `ok` | 长度、哈希双重校验 |
+
+发送端只有收到 `ok` 才算成功；接收端只有长度与 SHA-256 都对上才会渲染。
+
+### 渲染：SVG 而不是 Canvas
+
+- 模块坐标是整数，配合 `shape-rendering="crispEdges"`，缩放不产生插值模糊；
+- 同色连续模块合并成一条 `path` 指令，文件小、渲染快；
+- 留 4 模块静默区 + 白色底板，保证各种扫码器都能读；
+- 渲染完会**把结果再解码一次**（jsQR），和原始字节逐字节比对，通过后界面显示「矢量自检：字节一致 ✓」。
+
+### 安全
+
+- DataChannel 本身是 DTLS 加密的；
+- 两端交换随机 nonce，派生 4 位 **SAS 校验码**并同时显示，用户可以肉眼比对；
+- 配对码只通过屏幕（视觉信道）传递，不经过网络，因此不存在「信令服务器看光 SDP」的问题。
+
+---
+
+## 技术栈
+
+- **Vite 8 + TypeScript**，无框架，页面逻辑手写，产物约 70 KB（gzip）
+- **jsQR** 解码（取 `binaryData`，保真原始字节）
+- **qrcode-generator** 编码（Byte 模式，`stringToBytes` 按字节原样映射）
+- **WebRTC DataChannel** 传输
+- **Vitest** 单测 + **Playwright** 端到端测试（含真实两个页面的 WebRTC 直连）
+
+---
+
+## 本地开发
+
+```bash
+pnpm install
+pnpm dev            # http://localhost:5173
+pnpm typecheck      # tsc --noEmit
+pnpm test           # 单元测试
+pnpm exec playwright install chromium
+pnpm e2e            # 端到端：两个页面真实建立 DataChannel 并校验字节
+pnpm build          # 产物在 dist/
+pnpm smoke:dist     # 生产构建冒烟：用 vite preview 起 dist 并验证配对码可用
+```
+
+`localhost` 属于安全上下文，所以电脑摄像头在本机开发时可以直接用。
+
+> 配对二维码在版本偏高时会自动降到 L 级纠错：模块更大、手机相机更容易识读。
+> 真正渲染的二维码仍按界面选择的纠错等级（默认 M）编码。
+
+---
+
+## 部署到 GitHub Pages
+
+仓库已经带好 `.github/workflows/deploy.yml`：
+
+1. 推到 GitHub，默认分支设为 `main`；
+2. 仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**；
+3. 之后每次 push 都会自动跑测试、构建并发布。
+
+构建使用相对路径（`base: './'`），因此放在 `https://<user>.github.io/<repo>/` 这样的子路径下也能正常工作。
+
+---
+
+## 使用说明
+
+### 电脑端 `pc.html`
+
+1. 打开页面，会自动生成**配对二维码**（内含 `phone.html#o=…` 链接）；
+2. 用手机系统相机扫它，手机会自动打开手机端并显示**应答码**；
+3. 电脑点「用摄像头扫描应答码」，或者让手机复制应答码后粘贴到输入框，点「连接」；
+4. 连接成功后，电脑端会显示 4 位安全校验码；
+5. 手机扫描目标二维码并发送，电脑端立刻以 SVG 重绘，可下载 SVG / PNG、复制 SVG 源码、全屏展示；
+6. 「纠错等级」可在 L/M/Q/H 间切换重新编码；容量不够时会自动降级并提示。
+
+### 手机端 `phone.html`
+
+1. 从配对二维码打开时自动生成应答码；
+2. 点「开启摄像头扫码」，对准目标二维码（也支持从相册选图）；
+3. 识别后显示字节数与内容预览，点「发送到电脑」；
+4. 发送成功会显示「已送达 · 校验通过」。
+
+---
+
+## 已知限制
+
+- **NAT 穿透**：同 Wi-Fi / 局域网成功率最高；对称 NAT 或严格防火墙下可能连不上，这是 WebRTC 直连的边界，不是 Pages 的限制。需要跨网络稳定使用时，可以再加一个极轻量的 WebSocket/TURN 中继（前端仍然留在 Pages）。
+- **电脑端摄像头**：默认配对流程需要电脑摄像头扫描手机上的应答码；没有摄像头时可以复制粘贴应答码完成配对。
+- **单张二维码容量**：最大 2953 字节（版本 40-L）。这也意味着手机能扫到的内容天然在这个范围内。
+- **ECI / Shift-JIS**：重编码统一按 Byte 模式写入原始字节，字节不变，但原码里的 ECI 语义不会保留。
+- **摄像头权限**：必须是 HTTPS 或 localhost；iOS Safari 需要在用户点击后才会请求摄像头。
+
+---
+
+## 目录结构
+
+```
+QR-CodePorter/
+├─ index.html / pc.html / phone.html   # 三个静态入口
+├─ src/
+│  ├─ lib/
+│  │  ├─ qr.ts        # 字节 → 矩阵 → SVG / PNG
+│  │  ├─ scan.ts      # 摄像头与图片解码（jsQR）
+│  │  ├─ signal.ts    # SDP → 配对码 → URL / 二维码
+│  │  ├─ sdp.ts       # SDP 精简
+│  │  ├─ rtc.ts       # PeerConnection 与 ICE 收集
+│  │  ├─ porter.ts    # DataChannel 二进制协议、SAS、ACK
+│  │  └─ ui.ts        # 少量 DOM 助手
+│  ├─ pages/          # pc.ts / phone.ts
+│  └─ styles.css
+├─ tests/             # 编码往返、SDP 打包等单元测试
+├─ e2e/               # Playwright 端到端
+└─ .github/workflows/deploy.yml
+```
+
+---
+
+## 路线图
+
+- [ ] TURN / WebSocket 中继降级方案（跨网络可用）
+- [ ] 多帧二维码（把 > 2953 字节的内容拆成动画序列）
+- [ ] PWA 离线壳 + 扫码历史持久化
+- [ ] 批量导入图片、导出 SVG 合集
+
+## License
+
+MIT

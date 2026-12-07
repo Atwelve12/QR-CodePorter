@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>电脑端 · QR-CodePorter</title>
+    <meta name="description" content="接收手机传来的二维码原始字节，并以 SVG 矢量重绘。" />
+    <meta name="theme-color" content="#07090c" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body class="page page--pc">
+    <header class="topbar">
+      <a class="brand" href="./index.html">
+        <span class="brand__mark" aria-hidden="true">▦</span>
+        <span class="brand__text">QR-CodePorter <span>/ 电脑端</span></span>
+      </a>
+      <nav class="topnav">
+        <a href="./index.html">首页</a>
+        <a href="./phone.html">手机端</a>
+      </nav>
+    </header>
+
+    <main class="stage">
+      <section class="panel">
+        <div class="panel__head">
+          <h2><span class="step">1</span> 配对</h2>
+          <div class="chip chip--busy" id="offerChip">正在生成配对码…</div>
+        </div>
+        <div class="panel__body">
+          <div class="pair-grid">
+            <div class="qr-card" id="offerCard">
+              <div class="qr-card__canvas" id="offerQr">
+                <div class="qr-loading">正在生成配对二维码…</div>
+              </div>
+              <p class="qr-card__hint">用手机系统相机扫这个码，直接打开手机端</p>
+            </div>
+
+            <div class="pair-side">
+              <ol class="steps">
+                <li>手机扫左边的配对码 → 自动进入手机端并生成应答码</li>
+                <li>手机屏幕上会显示「应答码」二维码</li>
+                <li>用电脑摄像头扫它，或把应答码复制到下面粘贴</li>
+              </ol>
+
+              <details class="code-box">
+                <summary>文本配对码（可复制）</summary>
+                <textarea id="offerCode" readonly rows="3" aria-label="文本配对码"></textarea>
+                <button class="btn btn--tiny" id="copyOffer" type="button">复制</button>
+              </details>
+
+              <div class="answer-entry">
+                <label class="field">
+                  <span>应答码</span>
+                  <input
+                    id="answerInput"
+                    type="text"
+                    placeholder="v1.z...."
+                    autocomplete="off"
+                    spellcheck="false"
+                    autocapitalize="off"
+                  />
+                </label>
+                <button class="btn btn--primary" id="acceptAnswer" type="button">连接</button>
+              </div>
+
+              <div class="camera-slot">
+                <button class="btn btn--ghost" id="toggleCamera" type="button">
+                  用摄像头扫描应答码
+                </button>
+                <div class="camera camera--compact" id="cameraBox" hidden>
+                  <video id="cameraVideo" playsinline muted autoplay></video>
+                  <div class="camera__frame" aria-hidden="true"></div>
+                  <div class="camera__actions">
+                    <button class="btn btn--tiny" id="stopCamera" type="button">停止</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="hint" id="pairHint">
+                电脑没有摄像头？让手机复制应答码，发到电脑上粘贴到上面即可。
+              </p>
+              <div class="scan-controls">
+                <button class="btn btn--ghost" id="regenerate" type="button">重新生成配对码</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2><span class="step">2</span> 矢量渲染</h2>
+          <div class="chip chip--idle" id="linkChip">未连接</div>
+        </div>
+        <div class="panel__body">
+          <div class="sas" id="sasBox" hidden>
+            <span>两端安全校验码</span>
+            <strong id="sasValue">----</strong>
+            <span class="hint" style="margin: 0">请确认与手机端显示一致</span>
+          </div>
+
+          <div class="result-grid">
+            <div class="qr-card qr-card--result" id="resultCard">
+              <div class="qr-card__canvas" id="resultQr">
+                <div class="empty-state">
+                  <strong>等待数据</strong>
+                  <span>手机扫描到的二维码会在这里以 SVG 矢量重绘</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="result-side">
+              <dl class="metrics" id="metrics">
+                <div>
+                  <dt>状态</dt>
+                  <dd id="metricStatus">待配对</dd>
+                </div>
+                <div>
+                  <dt>接收字节</dt>
+                  <dd id="metricBytes">—</dd>
+                </div>
+                <div>
+                  <dt>二维码版本</dt>
+                  <dd id="metricVersion">—</dd>
+                </div>
+                <div>
+                  <dt>模块数</dt>
+                  <dd id="metricModules">—</dd>
+                </div>
+                <div>
+                  <dt>纠错等级</dt>
+                  <dd id="metricEcc">—</dd>
+                </div>
+                <div>
+                  <dt>SHA-256</dt>
+                  <dd id="metricSha" title="">—</dd>
+                </div>
+              </dl>
+
+              <div class="actions">
+                <button class="btn" id="downloadSvg" type="button" disabled>下载 SVG</button>
+                <button class="btn" id="downloadPng" type="button" disabled>下载 PNG</button>
+                <button class="btn btn--ghost" id="copySvg" type="button" disabled>复制 SVG</button>
+                <button class="btn btn--ghost" id="fullscreen" type="button" disabled>全屏</button>
+              </div>
+
+              <div class="ecc-row">
+                <label for="eccSelect">纠错等级</label>
+                <select id="eccSelect">
+                  <option value="L">L · 7%</option>
+                  <option value="M" selected>M · 15%</option>
+                  <option value="Q">Q · 25%</option>
+                  <option value="H">H · 30%</option>
+                </select>
+                <span class="hint" id="verifyChip" style="margin: 0"></span>
+              </div>
+
+              <div class="preview" id="contentPreview" hidden>
+                <div class="preview__head">
+                  <span>二维码内容</span>
+                  <span id="previewKind"></span>
+                </div>
+                <pre id="previewText"></pre>
+              </div>
+
+              <div class="history" id="history" hidden>
+                <div class="history__head">最近接收</div>
+                <div class="history__list" id="historyList"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./src/pages/pc.ts"></script>
+  </body>
+</html>

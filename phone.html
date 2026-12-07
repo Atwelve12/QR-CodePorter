@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>手机端 · QR-CodePorter</title>
+    <meta name="description" content="手机浏览器扫描二维码，把原始字节通过 WebRTC 直传给电脑。" />
+    <meta name="theme-color" content="#07090c" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body class="page page--phone">
+    <header class="topbar">
+      <a class="brand" href="./index.html">
+        <span class="brand__mark" aria-hidden="true">▦</span>
+        <span class="brand__text">QR-CodePorter <span>/ 手机端</span></span>
+      </a>
+      <div class="chip chip--idle" id="linkChip">配对中…</div>
+    </header>
+
+    <main class="stage">
+      <section class="panel" id="pairPanel">
+        <div class="panel__head">
+          <h2><span class="step">1</span> 配对</h2>
+          <div class="chip chip--busy" id="pairChip">准备应答码…</div>
+        </div>
+        <div class="panel__body">
+          <div id="pairReady" hidden>
+            <div class="qr-card qr-card--answer">
+              <div class="qr-card__canvas" id="answerQr">
+                <div class="qr-loading">正在生成应答码…</div>
+              </div>
+              <p class="qr-card__hint">让电脑端扫描这个应答码</p>
+            </div>
+            <div class="scan-controls">
+              <button class="btn btn--ghost btn--block" id="copyAnswer" type="button">
+                复制应答码
+              </button>
+            </div>
+            <details class="code-box" id="answerCodeBox" hidden>
+              <summary>查看应答码文本</summary>
+              <textarea id="answerCode" readonly rows="3" aria-label="应答码"></textarea>
+            </details>
+          </div>
+
+          <div id="pairManual" hidden>
+            <label class="field">
+              <span>粘贴电脑端显示的配对码</span>
+              <textarea id="offerInput" rows="3" placeholder="v1.z...."></textarea>
+            </label>
+            <button class="btn btn--primary btn--block" id="useOffer" type="button">
+              生成应答码
+            </button>
+          </div>
+
+          <p class="hint" id="pairHint">
+            正常流程：用手机系统相机扫描电脑上的配对码，页面会自动打开到这里。
+          </p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel__head">
+          <h2><span class="step">2</span> 扫描目标二维码</h2>
+          <div class="chip chip--idle" id="scanChip">未开始</div>
+        </div>
+        <div class="panel__body">
+          <div class="camera" id="cameraBox">
+            <video id="cameraVideo" playsinline muted autoplay></video>
+            <div class="camera__frame" aria-hidden="true"></div>
+            <div class="camera__scanline" aria-hidden="true"></div>
+            <div class="camera__empty" id="cameraEmpty">点击下方按钮开启摄像头</div>
+          </div>
+
+          <div class="scan-controls">
+            <button class="btn btn--primary" id="startScan" type="button">开启摄像头扫码</button>
+            <button class="btn btn--ghost" id="switchCamera" type="button" hidden>切换</button>
+            <button class="btn btn--ghost" id="torch" type="button" hidden>补光</button>
+          </div>
+
+          <label class="file-pick">
+            <input type="file" accept="image/*" id="fileInput" />
+            <span>或从相册选择二维码图片</span>
+          </label>
+
+          <p class="hint" id="scanHint">
+            摄像头需要 HTTPS 或 localhost；GitHub Pages 默认满足，直接授权即可。
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" id="payloadPanel" hidden>
+        <div class="panel__head">
+          <h2><span class="step">3</span> 发送到电脑</h2>
+          <div class="chip chip--idle" id="payloadChip">待发送</div>
+        </div>
+        <div class="panel__body">
+          <dl class="metrics" id="payloadMetrics"></dl>
+          <div class="preview">
+            <div class="preview__head"><span>内容预览</span><span id="previewKind"></span></div>
+            <pre id="payloadPreview"></pre>
+          </div>
+          <div class="scan-controls">
+            <button class="btn btn--primary" id="sendPayload" type="button">发送到电脑</button>
+            <button class="btn btn--ghost" id="rescan" type="button">重新扫描</button>
+          </div>
+          <div class="progress" id="progressWrap" hidden>
+            <div class="progress__bar" id="progressBar"></div>
+          </div>
+          <p class="hint" id="sendHint"></p>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./src/pages/phone.ts"></script>
+  </body>
+</html>

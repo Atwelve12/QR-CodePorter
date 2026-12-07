@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QR-CodePorter · 手机扫码，电脑矢量重绘</title>
+    <meta
+      name="description"
+      content="手机浏览器扫描二维码，通过 WebRTC DataChannel 二进制直传，电脑端用 SVG 矢量重绘为任意缩放的清晰二维码。纯静态，可部署到 GitHub Pages。"
+    />
+    <meta name="theme-color" content="#07090c" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body class="page">
+    <header class="topbar">
+      <a class="brand" href="./index.html">
+        <span class="brand__mark" aria-hidden="true">▦</span>
+        <span class="brand__text">QR-CodePorter <span>/ 二维码搬运工</span></span>
+      </a>
+      <nav class="topnav">
+        <a href="./pc.html">电脑端</a>
+        <a href="./phone.html">手机端</a>
+      </nav>
+    </header>
+
+    <main class="stage">
+      <section class="hero">
+        <div class="eyebrow">phone → pc · binary · svg</div>
+        <h1>手机扫码，<br />电脑重绘成清晰二维码</h1>
+        <p>
+          手机浏览器只做「哑扫描器」：取出二维码里的<strong>原始字节</strong>，经 WebRTC
+          DataChannel <strong>二进制直传</strong>，电脑端再用 SVG <strong>矢量重新编码</strong>。
+          任意放大、任何高分屏都保持锐利——不经过 Base64，也不经过 Canvas 位图。
+        </p>
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="./pc.html">打开电脑端</a>
+          <a class="btn" href="./phone.html">打开手机端</a>
+        </div>
+      </section>
+
+      <section class="flow" aria-label="工作流程">
+        <article class="flow__step">
+          <span>STEP 01</span>
+          <strong>手机扫码</strong>
+          <p>电脑展示配对二维码，手机系统相机一扫即进入手机端，顺便完成 WebRTC 握手。</p>
+        </article>
+        <article class="flow__step">
+          <span>STEP 02</span>
+          <strong>二进制直传</strong>
+          <p>手机把二维码的 binaryData 原样发到电脑，带 SHA-256 校验，字节一个不差。</p>
+        </article>
+        <article class="flow__step">
+          <span>STEP 03</span>
+          <strong>矢量重绘</strong>
+          <p>电脑端把字节重新编码，用 SVG 画出模块矩阵，可下载、可全屏、可任意缩放。</p>
+        </article>
+      </section>
+
+      <section class="features" aria-label="技术特点">
+        <article class="feature">
+          <strong>字节级无损</strong>
+          <p>只认 <code>rawBytes / binaryData</code>，不把二进制塞进字符串，避免 UTF-8 转换破坏数据。</p>
+        </article>
+        <article class="feature">
+          <strong>原生二进制通道</strong>
+          <p>DataChannel 设 <code>binaryType = "arraybuffer"</code>，Uint8Array 分片直传，无 Base64 膨胀。</p>
+        </article>
+        <article class="feature">
+          <strong>零后端</strong>
+          <p>配对信息塞进二维码本身，不依赖信令服务器；整站是纯静态文件，可直接上 GitHub Pages。</p>
+        </article>
+        <article class="feature">
+          <strong>矢量输出</strong>
+          <p>SVG 用整数模块坐标与 <code>crispEdges</code> 绘制，缩放不失真，打印也清晰。</p>
+        </article>
+      </section>
+
+      <aside class="callout">
+        <strong>开始之前</strong>
+        <p>
+          手机与电脑建议连同一个 Wi-Fi。电脑端需要一个摄像头来扫描手机的应答码；没有摄像头时，可以把应答码复制到电脑上粘贴。
+          摄像头受浏览器限制，必须运行在 HTTPS 或 localhost——GitHub Pages 默认满足。
+        </p>
+      </aside>
+
+      <footer class="site-footer">
+        <span>QR-CodePorter · 纯前端 / P2P / 静态托管</span>
+        <span>
+          <a href="./pc.html">电脑端</a> · <a href="./phone.html">手机端</a>
+        </span>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.git/
+docs/screenshots/*.tmp.png
+test-results/
+playwright-report/
+.probe-write.txt
+*.local
+.DS_Store
