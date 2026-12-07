@@ -118,6 +118,17 @@ TURN 服务器只转发**加密后的 DTLS 包**，看不到二维码内容；�
 连接成功后，两端状态条会显示「**直连**」或「**中继**」，一眼就能看出实际走了哪条路径。
 同一 Wi-Fi 使用可以留空，完全不经过中继，速度也更快。
 
+自建 coturn 的最小示例（需要公网 IP，并放行 UDP 3478 与 relay 端口段）：
+
+```bash
+docker run -d --network host coturn/coturn \
+  -n --lt-cred-mech --realm=example.com \
+  --user=demo:demo-pass --external-ip=<公网IP> \
+  --min-port=49160 --max-port=49200
+```
+
+> TURN 凭据会随配对码一起显示在屏幕上，建议使用服务商签发的短期凭据（带 TTL），或定期更换密码。
+
 ---
 
 ## 技术栈
