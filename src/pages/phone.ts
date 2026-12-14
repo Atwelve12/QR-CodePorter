@@ -4,6 +4,7 @@ import { readOfferCode, packSignal, unpackSignal, normalizeSignalCode } from '..
 import { createPeerConnection, detectConnectionPath, localSdp, waitForIceComplete, type ConnectionPath } from '../lib/rtc';
 import { Porter } from '../lib/porter';
 import { CameraScanner, decodeImageFile, type ScanResult } from '../lib/scan';
+import { joinMeteredRoom, readMeteredRoom, type MeteredSession } from '../lib/metered';
 import { copyText, must, setChip, setText } from '../lib/ui';
 
 const $ = must;
@@ -67,6 +68,13 @@ let lastScanHash: string | null = null;
 let lastSent: { hash: string; at: number } | null = null;
 let sending = false;
 let sentCount = 0;
+let meteredSession: MeteredSession | null = null;
+let meteredRoom = '';
+
+// 页面关闭时主动断开房间，避免占用 Metered 的并发额度
+window.addEventListener('pagehide', () => {
+  void meteredSession?.close().catch(() => {});
+});
 
 function setScanHint(message: string, tone: 'idle' | 'warn' | 'error' = 'idle'): void {
   scanHint.textContent = message;
@@ -91,6 +99,12 @@ function encodeScannable(text: string): QrMatrix {
 async function boot(): Promise<void> {
   wireUi();
   startAutoSendTicker();
+
+  const room = readMeteredRoom();
+  if (room) {
+    await startMeteredJoin(room);
+    return;
+  }
 
   const offerCode = readOfferCode();
   if (!offerCode) {
@@ -184,6 +198,35 @@ function wireUi(): void {
   rescanButton.addEventListener('click', () => {
     resetForNextScan();
   });
+}
+
+async function startMeteredJoin(room: string): Promise<void> {
+  meteredRoom = room;
+  pairManual.hidden = true;
+  setChip('#pairChip', '正在连接电脑…', 'busy');
+  setPairHint(`房间码 ${room}，正在等待电脑端建立连接…`);
+
+  try {
+    meteredSession = await joinMeteredRoom(room, {
+      onState: (state) => {
+        if (state === 'reconnecting') setChip('#linkChip', '信令重连中…', 'warn');
+      },
+      onChannel: (channel, remotePc) => {
+        pc = remotePc;
+        attachChannel(channel);
+      },
+      onPeerLeft: () => {
+        connected = false;
+        setChip('#linkChip', '电脑已离开', 'warn');
+      },
+      onError: (error) => setScanHint(error.message, 'error'),
+    });
+    setChip('#pairChip', '已加入房间', 'ok');
+    setPairHint('已加入房间，等待电脑端建立连接…');
+  } catch (error) {
+    setChip('#pairChip', '连接失败', 'error');
+    setPairHint(error instanceof Error ? error.message : '连接失败', 'error');
+  }
 }
 
 async function pairWithOffer(rawOffer: string): Promise<void> {
@@ -431,6 +474,9 @@ function installDebugApi(): void {
     },
     get path(): ConnectionPath {
       return connectionPath;
+    },
+    get room(): string {
+      return meteredRoom;
     },
     get sentCount(): number {
       return sentCount;

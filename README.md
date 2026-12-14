@@ -95,6 +95,34 @@ v1.p.<base64url(JSON)>                # 浏览器不支持 CompressionStream 时
 
 ---
 
+## 快速配对：Metered 房间码（推荐）
+
+不用再"电脑出码 → 手机出应答码 → 电脑再扫"，**手机扫一次房间码即可连接**。
+
+- 电脑打开 `pc.html?mode=metered`（或点首页的「房间码快速配对」）；
+- 页面创建房间并显示二维码，内容只有 `phone.html#m=qrporter-xxxx`；
+- 手机系统相机扫一次 → 自动加入房间 → DataChannel 建立；
+- 数据仍走 P2P，打不通自动走 TURN（TURN 由 Metered 自动注入，无需手填）。
+
+实现：`src/lib/metered.ts` 基于 `@metered-ca/realtime` 的 `MeteredPeer`——join 房间 →
+presence 发现对方 → 非 polite 一方创建 DataChannel → 复用现有 `Porter` 二进制协议。
+
+### 需要配置的 key
+
+`src/lib/metered.ts` 里的 `DEFAULT_METERED_KEY` 是 publishable key（`pk_live_…`，本来就是公开的）。
+建议：
+
+1. 在 Dashboard → Realtime Messaging → API Keys 把 key 的频道限制为 `qrporter-*`；
+2. 权限只勾必要项：`subscribe`、`publish`、`presence`、**`send`**（WebRTC 信令必须要 Send）；
+3. 如果 key 被滥用，直接 Revoke 并替换 `DEFAULT_METERED_KEY`（也可用 `?rk=pk_...` 临时覆盖）。
+
+### 和二维码信令模式的关系
+
+原有"一问一答"模式完整保留：`pc.html`（不带 `?mode=metered`）仍是纯 P2P、零第三方依赖。
+两种模式共用同一套数据通道协议与界面。
+
+---
+
 ## 跨网络能用吗？
 
 **能，但要看网络环境。** 同一 Wi-Fi 走局域网直连；不同网络要靠 NAT 打洞（STUN），
@@ -240,7 +268,7 @@ pnpm turn:local     # 本地 TURN 服务器（127.0.0.1:3478，demo / demo-pass�
 
 ### 电脑端 `pc.html`
 
-1. 打开页面，会自动生成**配对二维码**（内含 `phone.html#o=…` 链接）；
+1. 打开页面，默认生成「一问一答」的**配对二维码**；点右下角「⚡ 房间码快速配对」可切到更省的 Metered 模式（扫一次即可）；
 2. 用手机系统相机扫它，手机会自动打开手机端并显示**应答码**；
 3. 电脑点「用摄像头扫描应答码」，或者让手机复制应答码后粘贴到输入框，点「连接」；
 4. 连接成功后，电脑端会显示 4 位安全校验码；

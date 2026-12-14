@@ -16,6 +16,12 @@ import {
 } from '../lib/rtc';
 import { describeTurn, loadTurn, parseTurnInput, saveTurn, turnFromUrl } from '../lib/turn';
 import { fetchIceConfig } from '../lib/ice';
+import {
+  buildMeteredPhoneUrl,
+  createRoomCode,
+  joinMeteredRoom,
+  type MeteredSession,
+} from '../lib/metered';
 import { Porter, type PorterPayload } from '../lib/porter';
 import { CameraScanner, decodeImageData } from '../lib/scan';
 import {
@@ -86,6 +92,12 @@ const debugEnabled =
 /** 诊断开关：?relayonly=1 强制只走 TURN 中继（用于验证跨网络链路） */
 const relayOnly = new URLSearchParams(location.search).has('relayonly');
 
+/** ?mode=metered 使用 Metered 房间码配对（扫一次，无需应答码） */
+const meteredMode = new URLSearchParams(location.search).get('mode') === 'metered';
+
+let meteredSession: MeteredSession | null = null;
+let meteredRoom = '';
+
 function hint(message: string, tone: 'idle' | 'warn' | 'error' = 'idle'): void {
   pairHint.textContent = message;
   pairHint.className = `hint${tone === 'idle' ? '' : ` hint--${tone}`}`;
@@ -109,9 +121,13 @@ function encodeScannable(text: string): QrMatrix {
 }
 
 async function boot(): Promise<void> {
-  await resolveTurnConfig();
+  if (!meteredMode) await resolveTurnConfig();
   wireUi();
-  await startPairing();
+  if (meteredMode) {
+    await startMeteredPairing();
+  } else {
+    await startPairing();
+  }
 }
 
 /**
@@ -250,8 +266,56 @@ function wireUi(): void {
   $<HTMLButtonElement>('#clearTurn').addEventListener('click', clearTurn);
 }
 
+/** 两种配对模式共用同一个面板：切换时显隐「一问一答」相关控件。 */
+function setQrModeUi(visible: boolean): void {
+  for (const selector of ['.steps', '.answer-entry', '.camera-slot', '#turnBox', '#regenerate', '#useMetered']) {
+    const element = maybe<HTMLElement>(selector);
+    if (element) element.hidden = !visible;
+  }
+}
+
+/** Metered 房间码配对：手机扫一次房间码即可，无需应答码。 */
+async function startMeteredPairing(): Promise<void> {
+  teardown();
+  setQrModeUi(false);
+  setChip('#offerChip', '正在创建房间…', 'busy');
+  setLink('idle', '未连接');
+  sasBox.hidden = true;
+  offerQr.innerHTML = '<div class="qr-loading">正在创建房间…</div>';
+
+  meteredRoom = createRoomCode();
+
+  try {
+    renderSvgInto(offerQr, encodeScannable(buildMeteredPhoneUrl(meteredRoom)), 8);
+    offerCodeEl.value = meteredRoom;
+    setChip('#offerChip', '房间已创建 · 等待手机扫码', 'ok');
+    hint(`房间码 ${meteredRoom}。手机扫码后会自动连接，无需应答码。`);
+
+    meteredSession = await joinMeteredRoom(meteredRoom, {
+      onState: (state) => {
+        if (state === 'reconnecting') setLink('warn', '信令重连中…');
+      },
+      onChannel: (channel, remotePc) => {
+        pc = remotePc;
+        porter?.close();
+        porter = new Porter(channel, 'pc');
+        bindPorter(porter);
+      },
+      onPeerLeft: () => {
+        connected = false;
+        setLink('warn', '手机已离开');
+      },
+      onError: (error) => hint(error.message, 'error'),
+    });
+  } catch (error) {
+    setChip('#offerChip', '创建房间失败', 'error');
+    hint(error instanceof Error ? error.message : '创建房间失败', 'error');
+  }
+}
+
 async function startPairing(): Promise<void> {
   teardown();
+  setQrModeUi(true);
   setChip('#offerChip', '正在生成配对码…', 'busy');
   setLink('idle', '未连接');
   sasBox.hidden = true;
@@ -548,6 +612,8 @@ function teardown(): void {
   porter?.close();
   porter = null;
   connected = false;
+  void meteredSession?.close().catch(() => {});
+  meteredSession = null;
   try {
     pc?.close();
   } catch {
@@ -588,6 +654,9 @@ function installDebugApi(): void {
     },
     get offerSdp(): string {
       return pc?.localDescription?.sdp ?? '';
+    },
+    get room(): string {
+      return meteredRoom;
     },
     acceptAnswer: (code: string) => acceptAnswer(code),
     verify: async (): Promise<boolean> => {

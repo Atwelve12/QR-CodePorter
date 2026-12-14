@@ -65,6 +65,7 @@ export class Porter {
   private receiptRejecter: ((error: Error) => void) | null = null;
   private receiptTimer: number | null = null;
   private pendingSha: string | null = null;
+  private opened = false;
 
   constructor(dc: RTCDataChannel, role: PorterRole, secret = '') {
     this.dc = dc;
@@ -75,13 +76,20 @@ export class Porter {
     dc.binaryType = 'arraybuffer';
     dc.bufferedAmountLowThreshold = BUFFERED_LOW;
 
-    dc.onopen = () => {
-      this.sendJson({ t: 'hi', n: this.nonce });
-      this.onopen?.();
-    };
+    dc.onopen = () => this.handleOpen();
     dc.onclose = () => this.onclose?.();
     dc.onerror = () => this.onerror?.(new Error('数据通道出错'));
     dc.onmessage = (event) => this.handleMessage(event.data);
+
+    // Metered 模式下通道可能在我们接管前就已经 open，这里补一次
+    if (dc.readyState === 'open') queueMicrotask(() => this.handleOpen());
+  }
+
+  private handleOpen(): void {
+    if (this.opened) return;
+    this.opened = true;
+    this.sendJson({ t: 'hi', n: this.nonce });
+    this.onopen?.();
   }
 
   get isOpen(): boolean {

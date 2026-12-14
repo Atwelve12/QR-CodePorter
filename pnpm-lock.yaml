@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@metered-ca/realtime':
+        specifier: ^1.2.1
+        version: 1.2.1
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
@@ -45,6 +48,10 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@metered-ca/realtime@1.2.1':
+    resolution: {integrity: sha512-K2QNijgw4mbg4bnxZtu7NcYYO6XdgyXf3sWA6ue/IVKRGX36pKNUQUs8zfMvnGpGHrCGJ9f5SYKPUjYHwLWB8w==}
+    engines: {node: '>=18'}
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -671,6 +678,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@metered-ca/realtime@1.2.1': {}
 
   '@oxc-project/types@0.160.0': {}
 

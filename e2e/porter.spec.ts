@@ -14,6 +14,7 @@ declare global {
       turn: unknown[];
       path: 'direct' | 'relay' | 'unknown';
       offerSdp: string;
+      room: string;
       sentCount: number;
       autoSendIntervalMs: number;
       acceptAnswer: (code: string) => Promise<void>;
@@ -170,6 +171,31 @@ test('首页可以打开电脑端与手机端', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('h1')).toContainText('手机扫码');
   await expect(page.locator('a[href="./pc.html"]').first()).toBeVisible();
+});
+
+test('Metered 房间码：扫一次即可建立连接并传数据', async ({ browser }) => {
+  const pcPage = await browser.newPage();
+  await pcPage.goto('/pc.html?debug=1&mode=metered');
+  await pcPage.waitForFunction(() => Boolean(window.__porter?.room), undefined, { timeout: 30_000 });
+
+  const room = await pcPage.evaluate(() => window.__porter.room);
+  expect(room.startsWith('qrporter-')).toBe(true);
+
+  const phonePage = await browser.newPage();
+  await phonePage.goto(`/phone.html?debug=1#m=${encodeURIComponent(room)}`);
+  await waitForConnected(pcPage);
+  await waitForConnected(phonePage);
+
+  const payload = [7, 6, 5, 0, 254, 255, 128];
+  await phonePage.evaluate((bytes) => window.__porter.sendBytes(bytes), payload);
+  await pcPage.waitForFunction(() => window.__porter.lastBytes !== null, undefined, {
+    timeout: 30_000,
+  });
+  const received = await pcPage.evaluate(() => Array.from(window.__porter.lastBytes ?? []));
+  expect(received).toEqual(payload);
+  expect(await phonePage.evaluate(() => window.__porter.room)).toBe(room);
+
+  await pcPage.screenshot({ path: 'docs/screenshots/pc-metered.png', fullPage: true });
 });
 
 function startTurnServer(): Promise<ChildProcess> {

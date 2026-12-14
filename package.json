@@ -22,6 +22,7 @@
     "server": "node server/index.mjs"
   },
   "dependencies": {
+    "@metered-ca/realtime": "^1.2.1",
     "jsqr": "^1.4.0",
     "qrcode-generator": "^2.0.4"
   },
