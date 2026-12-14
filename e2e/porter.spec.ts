@@ -124,6 +124,22 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
     await phonePage.waitForTimeout(1_800);
     expect(await phonePage.evaluate(() => window.__porter.sentCount)).toBe(1);
 
+    // 再发一段不同的内容，制造两条「最近接收」
+    await phonePage.evaluate(() => window.__porter.sendBytes([1, 2, 3, 4, 5]));
+    await pcPage.waitForFunction(() => (window.__porter.lastBytes?.length ?? 0) === 5, undefined, {
+      timeout: 30_000,
+    });
+
+    const historyItems = pcPage.locator('.history__item');
+    await expect(historyItems).toHaveCount(2);
+
+    // 反复点历史条目：只切换预览，不应该不断新增历史
+    await historyItems.nth(1).click();
+    await historyItems.nth(0).click();
+    await historyItems.nth(1).click();
+    await expect(historyItems).toHaveCount(2);
+    await expect(pcPage.locator('.history__item--active')).toHaveCount(1);
+
     // 电脑端把渲染结果再解码一次，验证「矢量重绘」字节一致
     expect(await pcPage.evaluate(() => window.__porter.verify())).toBe(true);
 

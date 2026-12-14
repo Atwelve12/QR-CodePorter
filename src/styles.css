@@ -825,6 +825,16 @@ code,
   transform: translateY(-1px);
 }
 
+.history__item--active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.45);
+  transform: translateY(-1px);
+}
+
+.history__item--active::after {
+  content: "";
+}
+
 .history__item svg {
   width: 100%;
   height: 100%;

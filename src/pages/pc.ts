@@ -77,6 +77,8 @@ let matrix: QrMatrix | null = null;
 let svgMarkup = '';
 let lastPayload: PorterPayload | null = null;
 const history: PorterPayload[] = [];
+/** 当前正在预览的二维码哈希，用来高亮「最近接收」里选中的那个 */
+let activeSha: string | null = null;
 
 const debugEnabled =
   import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
@@ -420,9 +422,13 @@ function stopAnswerCamera(): void {
   buttons.toggleCamera.textContent = '用摄像头扫描应答码';
 }
 
-async function renderPayload(payload: PorterPayload): Promise<void> {
+async function renderPayload(
+  payload: PorterPayload,
+  options: { record?: boolean } = {},
+): Promise<void> {
   lastPayload = payload;
   const { bytes, meta } = payload;
+  activeSha = meta.sha256;
 
   let nextMatrix: QrMatrix;
   try {
@@ -462,7 +468,12 @@ async function renderPayload(payload: PorterPayload): Promise<void> {
         }`
       : text;
 
-  appendHistory(payload);
+  // 从历史里点选只切换预览，不再生成新的历史条目
+  if (options.record === false) {
+    markActiveHistory();
+  } else {
+    appendHistory(payload);
+  }
   verifyChip.textContent = '矢量自检中…';
   const ok = await verifyRendered(nextMatrix, bytes);
   verifyChip.textContent = ok ? '矢量自检：字节一致 ✓' : '矢量自检未通过 ✗';
@@ -487,18 +498,24 @@ async function verifyRendered(value: QrMatrix, bytes: Uint8Array): Promise<boole
 }
 
 function appendHistory(payload: PorterPayload): void {
-  history.unshift({
-    bytes: payload.bytes,
-    meta: payload.meta,
-  });
+  const sha = payload.meta.sha256;
+  const existing = history.findIndex((item) => item.meta.sha256 === sha);
+  if (existing !== -1) history.splice(existing, 1);
+
+  history.unshift({ bytes: payload.bytes, meta: payload.meta });
   if (history.length > 8) history.length = 8;
-  historyBox.hidden = false;
+  renderHistoryList();
+}
+
+function renderHistoryList(): void {
+  historyBox.hidden = history.length === 0;
   historyList.replaceChildren();
 
-  history.forEach((entry, index) => {
+  for (const entry of history) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'history__item';
+    button.dataset.sha = entry.meta.sha256;
     button.title = `${formatBytes(entry.bytes.length)} · ${entry.meta.sha256.slice(0, 12)}`;
     try {
       button.innerHTML = matrixToSvg(encodeBytes(entry.bytes, { ecc: currentEcc }), { scale: 2 });
@@ -506,10 +523,20 @@ function appendHistory(payload: PorterPayload): void {
       button.textContent = 'ERR';
     }
     button.addEventListener('click', () => {
-      void renderPayload(history[index]);
+      void renderPayload(entry, { record: false });
     });
     historyList.appendChild(button);
-  });
+  }
+
+  markActiveHistory();
+}
+
+/** 用描边框标示当前正在预览的二维码。 */
+function markActiveHistory(): void {
+  for (const child of Array.from(historyList.children)) {
+    const element = child as HTMLElement;
+    element.classList.toggle('history__item--active', element.dataset.sha === activeSha);
+  }
 }
 
 function shortSha(): string {
