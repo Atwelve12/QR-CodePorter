@@ -25,11 +25,19 @@ const KEEP_PREFIXES = [
   'a=candidate:',
 ];
 
-/** UDP 候选保留；TCP 候选在手机/局域网场景收益极低，直接丢弃以节省体积。 */
+/**
+ * 候选过滤策略：
+ * - relay（TURN 中继）**必须保留**，否则二维码信令下对端拿不到中继地址，TURN 形同虚设；
+ * - 非 relay 的 TCP 候选收益极低，丢弃以节省二维码体积；
+ * - host / srflx / prflx 全部保留。
+ */
 function keepCandidate(line: string): boolean {
-  if (/\stcp\s/i.test(line)) return false;
-  if (/\styp relay\s/i.test(line)) return false;
-  return /\styp (host|srflx|prflx)\s/i.test(line);
+  const match = /\styp (host|srflx|prflx|relay)\b/i.exec(line);
+  if (!match) return false;
+  const type = match[1].toLowerCase();
+  if (type === 'relay') return true;
+  if (/\stcp\b/i.test(line)) return false;
+  return true;
 }
 
 export function compactSdp(sdp: string): string {

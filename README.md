@@ -129,6 +129,20 @@ docker run -d --network host coturn/coturn \
 
 > TURN 凭据会随配对码一起显示在屏幕上，建议使用服务商签发的短期凭据（带 TTL），或定期更换密码。
 
+### 本地验证中继是否真的生效
+
+仓库自带一个本地 TURN 服务器（`node-turn`）和强制走中继的诊断开关，可以在没有公网环境时验证整条中继链路：
+
+```bash
+pnpm turn:local   # 启动 TURN：127.0.0.1:3478，用户 demo / demo-pass
+
+# 电脑端用这个地址打开（relayonly=1 表示强制只走中继）
+# http://localhost:5173/pc.html?relayonly=1&turn=turn:127.0.0.1:3478&turnuser=demo&turnpass=demo-pass
+# 手机端扫码时保留 relayonly=1 参数即可，TURN 配置会自动继承
+```
+
+也可以直接看端到端测试里的「强制中继」用例：它只保留 relay 候选，并断言两端实际路径都是 `relay`。
+
 ---
 
 ## 技术栈
@@ -137,7 +151,7 @@ docker run -d --network host coturn/coturn \
 - **jsQR** 解码（取 `binaryData`，保真原始字节）
 - **qrcode-generator** 编码（Byte 模式，`stringToBytes` 按字节原样映射）
 - **WebRTC DataChannel** 传输
-- **Vitest** 单测 + **Playwright** 端到端测试（含真实两个页面的 WebRTC 直连）
+- **Vitest** 单测 + **Playwright** 端到端测试（含真实两个页面的 WebRTC 直连，以及强制走 TURN 的中继用例）
 
 ---
 
@@ -149,9 +163,10 @@ pnpm dev            # http://localhost:5173
 pnpm typecheck      # tsc --noEmit
 pnpm test           # 单元测试
 pnpm exec playwright install chromium
-pnpm e2e            # 端到端：两个页面真实建立 DataChannel 并校验字节
+pnpm e2e            # 端到端：直连 + 强制 TURN 中继两条链路，均校验字节
 pnpm build          # 产物在 dist/
 pnpm smoke:dist     # 生产构建冒烟：用 vite preview 起 dist 并验证配对码可用
+pnpm turn:local     # 本地 TURN 服务器（127.0.0.1:3478，demo / demo-pass）
 ```
 
 `localhost` 属于安全上下文，所以电脑摄像头在本机开发时可以直接用。

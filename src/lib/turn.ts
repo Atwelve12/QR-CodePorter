@@ -73,3 +73,23 @@ export function describeTurn(config: TurnConfig | null): string {
   const host = config.urls[0].replace(/^turns?:\/\//i, '').replace(/^turns?:/i, '');
   return `已启用中继 · ${host}${config.urls.length > 1 ? ` 等 ${config.urls.length} 个地址` : ''}`;
 }
+
+/**
+ * 允许用 URL 参数临时指定 TURN（分享链接 / 排障用），例如：
+ *   ?turn=turn:relay.example.com:3478&turnuser=demo&turnpass=secret
+ * 不会被写入 localStorage。
+ */
+export function turnFromUrl(search: string = location.search): TurnConfig | null {
+  const params = new URLSearchParams(search);
+  const urls = params.get('turn') ?? params.get('turnurls');
+  if (!urls) return null;
+  try {
+    return parseTurnInput({
+      urls,
+      username: params.get('turnuser') ?? undefined,
+      credential: params.get('turnpass') ?? undefined,
+    });
+  } catch {
+    return null;
+  }
+}

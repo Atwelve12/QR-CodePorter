@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
 
 declare global {
   interface Window {
@@ -11,6 +12,8 @@ declare global {
       sas: string | null;
       iceServers: string[];
       turn: unknown[];
+      path: 'direct' | 'relay' | 'unknown';
+      offerSdp: string;
       acceptAnswer: (code: string) => Promise<void>;
       sendBytes: (bytes: number[]) => Promise<void>;
       verify: () => Promise<boolean>;
@@ -36,20 +39,6 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
   expect(offerMarkup).toContain('crispEdges');
   expect(offerMarkup).toContain('viewBox=');
 
-  // 配置一个 TURN 中继（跨网络场景），手机端应自动继承同一组 ICE 配置
-  await pcPage.locator('#turnBox summary').click();
-  await pcPage.fill('#turnUrl', 'turn:127.0.0.1:3478');
-  await pcPage.fill('#turnUser', 'demo');
-  await pcPage.fill('#turnPass', 'demo-pass');
-  const codeBeforeTurn = offerCode;
-  await pcPage.click('#saveTurn');
-  await expect
-    .poll(() => pcPage.evaluate(() => window.__porter.offerCode), { timeout: 30_000 })
-    .not.toBe(codeBeforeTurn);
-
-  const turnOfferCode = await pcPage.evaluate(() => window.__porter.offerCode);
-  expect(turnOfferCode).toMatch(/^v1\.[zp]\./);
-
   // 手机用窄视口，顺便验证响应式布局
   const phoneContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -60,14 +49,10 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
   const phonePage = await phoneContext.newPage();
 
   try {
-    await phonePage.goto(`/phone.html?debug=1#o=${turnOfferCode}`);
+    await phonePage.goto(`/phone.html?debug=1#o=${offerCode}`);
     await phonePage.waitForFunction(() => Boolean(window.__porter?.answerCode), undefined, {
       timeout: 30_000,
     });
-
-    // 手机端 ICE 配置里应包含电脑端下发的 TURN 地址
-    const phoneIceServers = await phonePage.evaluate(() => window.__porter.iceServers);
-    expect(phoneIceServers).toContain('turn:127.0.0.1:3478');
 
     const answerCode = await phonePage.evaluate(() => window.__porter.answerCode);
     expect(answerCode).toMatch(/^v1\.[zp]\./);
@@ -157,4 +142,68 @@ test('首页可以打开电脑端与手机端', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('h1')).toContainText('手机扫码');
   await expect(page.locator('a[href="./pc.html"]').first()).toBeVisible();
+});
+
+function startTurnServer(): Promise<ChildProcess> {
+  const child = spawn(process.execPath, ['scripts/turn-server.mjs'], {
+    cwd: process.cwd(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('TURN 启动超时')), 15_000);
+    child.stdout?.on('data', (chunk) => {
+      if (String(chunk).includes('TURN listening')) {
+        clearTimeout(timer);
+        resolve(child);
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`TURN 服务提前退出：${code}`));
+    });
+  });
+}
+
+test('强制中继：数据经 TURN 转发也能送达', async ({ browser }) => {
+  const turn = await startTurnServer();
+  try {
+    const pcPage = await browser.newPage();
+    await pcPage.goto(
+      '/pc.html?debug=1&relayonly=1&turn=turn:127.0.0.1:3478&turnuser=demo&turnpass=demo-pass',
+    );
+    await pcPage.waitForFunction(() => Boolean(window.__porter?.offerCode), undefined, {
+      timeout: 30_000,
+    });
+    const offerCode = await pcPage.evaluate(() => window.__porter.offerCode);
+
+    // 关键回归：离线 SDP 必须保留 relay 候选，否则对端根本不知道中继地址
+    const offerSdp = await pcPage.evaluate(() => window.__porter.offerSdp);
+    expect(offerSdp).toContain('typ relay');
+
+    const phonePage = await browser.newPage();
+    await phonePage.goto(`/phone.html?debug=1&relayonly=1#o=${offerCode}`);
+    await phonePage.waitForFunction(() => Boolean(window.__porter?.answerCode), undefined, {
+      timeout: 30_000,
+    });
+    const answerCode = await phonePage.evaluate(() => window.__porter.answerCode);
+
+    await pcPage.evaluate((code) => window.__porter.acceptAnswer(code), answerCode);
+    await waitForConnected(pcPage);
+    await waitForConnected(phonePage);
+
+    await Promise.all([
+      pcPage.waitForFunction(() => window.__porter.path === 'relay', undefined, { timeout: 20_000 }),
+      phonePage.waitForFunction(() => window.__porter.path === 'relay', undefined, { timeout: 20_000 }),
+    ]);
+
+    const payload = [0, 1, 2, 253, 254, 255, 128];
+    await phonePage.evaluate((bytes) => window.__porter.sendBytes(bytes), payload);
+    await pcPage.waitForFunction(() => window.__porter.lastBytes !== null, undefined, {
+      timeout: 30_000,
+    });
+    const received = await pcPage.evaluate(() => Array.from(window.__porter.lastBytes ?? []));
+    expect(received).toEqual(payload);
+  } finally {
+    turn.kill();
+  }
 });

@@ -14,7 +14,7 @@ import {
   type ConnectionPath,
   type TurnConfig,
 } from '../lib/rtc';
-import { describeTurn, loadTurn, parseTurnInput, saveTurn } from '../lib/turn';
+import { describeTurn, loadTurn, parseTurnInput, saveTurn, turnFromUrl } from '../lib/turn';
 import { Porter, type PorterPayload } from '../lib/porter';
 import { CameraScanner, decodeImageData } from '../lib/scan';
 import {
@@ -80,6 +80,9 @@ const history: PorterPayload[] = [];
 const debugEnabled =
   import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
+/** 诊断开关：?relayonly=1 强制只走 TURN 中继（用于验证跨网络链路） */
+const relayOnly = new URLSearchParams(location.search).has('relayonly');
+
 function hint(message: string, tone: 'idle' | 'warn' | 'error' = 'idle'): void {
   pairHint.textContent = message;
   pairHint.className = `hint${tone === 'idle' ? '' : ` hint--${tone}`}`;
@@ -109,7 +112,8 @@ async function boot(): Promise<void> {
 }
 
 function applyStoredTurn(): void {
-  const stored = loadTurn();
+  // URL 参数优先（临时分享/排障），其次本地保存
+  const stored = turnFromUrl() ?? loadTurn();
   turnServers = stored ? [stored] : [];
   $<HTMLInputElement>('#turnUrl').value = stored?.urls.join(' ') ?? '';
   $<HTMLInputElement>('#turnUser').value = stored?.username ?? '';
@@ -229,7 +233,13 @@ async function startPairing(): Promise<void> {
   offerQr.innerHTML = '<div class="qr-loading">正在生成配对二维码…</div>';
 
   try {
-    pc = createPeerConnection(turnServers);
+    if (relayOnly && turnServers.length === 0) {
+      setChip('#offerChip', '缺少 TURN 配置', 'error');
+      hint('已启用「仅中继」诊断模式，但没有配置 TURN 服务器。', 'error');
+      return;
+    }
+
+    pc = createPeerConnection(turnServers, { relayOnly });
     const channel = pc.createDataChannel('porter', { ordered: true });
     porter = new Porter(channel, 'pc');
     bindPorter(porter);
@@ -247,7 +257,8 @@ async function startPairing(): Promise<void> {
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await waitForIceComplete(pc);
+    // 配置了 TURN 时分配中继地址需要更久，放宽等待上限
+    await waitForIceComplete(pc, turnServers.length > 0 || relayOnly ? 8000 : 4000);
 
     const packed = await packSignal('offer', localSdp(pc), {
       turn: turnServers.length > 0 ? turnServers : undefined,
@@ -524,6 +535,9 @@ function installDebugApi(): void {
     },
     get path(): ConnectionPath {
       return connectionPath;
+    },
+    get offerSdp(): string {
+      return pc?.localDescription?.sdp ?? '';
     },
     acceptAnswer: (code: string) => acceptAnswer(code),
     verify: async (): Promise<boolean> => {

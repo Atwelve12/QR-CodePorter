@@ -10,8 +10,16 @@ export const STUN_SERVERS: RTCIceServer[] = [
   { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
 ];
 
+export interface PeerOptions {
+  /** 诊断/验证用：只收集中继候选，强制流量走 TURN */
+  relayOnly?: boolean;
+}
+
 /** 同一 Wi-Fi 走直连即可；跨网络时由 TURN 提供中继候选。 */
-export function createPeerConnection(turn: TurnConfig[] = []): RTCPeerConnection {
+export function createPeerConnection(
+  turn: TurnConfig[] = [],
+  options: PeerOptions = {},
+): RTCPeerConnection {
   const iceServers: RTCIceServer[] = [...STUN_SERVERS];
   for (const entry of turn) {
     if (!entry.urls.length) continue;
@@ -26,6 +34,7 @@ export function createPeerConnection(turn: TurnConfig[] = []): RTCPeerConnection
     iceServers,
     bundlePolicy: 'max-bundle',
     rtcpMuxPolicy: 'require',
+    iceTransportPolicy: options.relayOnly ? 'relay' : 'all',
   });
 }
 

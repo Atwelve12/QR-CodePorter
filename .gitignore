@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .git/
+.dsh-tmp/
 docs/screenshots/*.tmp.png
 test-results/
 playwright-report/

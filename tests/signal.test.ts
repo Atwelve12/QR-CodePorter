@@ -50,13 +50,14 @@ describe('SDP 精简', () => {
     expect(compact).not.toContain('extmap-allow-mixed');
     expect(compact).not.toContain('a=msid-semantic');
     expect(compact).not.toContain('tcptype');
-    expect(compact).not.toContain('typ relay');
+    // 中继候选是 TURN 生效的关键，必须保留
+    expect(compact).toContain('typ relay');
     expect(isValidSdp(compact)).toBe(true);
   });
 
-  it('只保留 UDP 的 host / srflx 候选', () => {
+  it('保留中继候选与 UDP 候选，丢弃 TCP 非中继候选', () => {
     const compact = compactSdp(SDP);
-    expect(countCandidates(compact)).toBe(3);
+    expect(countCandidates(compact)).toBe(4);
     expect(compact).not.toMatch(/\stcp\s/);
   });
 
@@ -69,7 +70,7 @@ describe('二维码信令打包', () => {
   it('打包 → 解包后可还原 SDP', async () => {
     const { code, stats } = await packSignal('offer', SDP);
     expect(code).toMatch(/^v1\.[zp]\./);
-    expect(stats.candidates).toBe(3);
+    expect(stats.candidates).toBe(4);
     expect(stats.packedBytes).toBeLessThan(stats.jsonBytes);
 
     const envelope = await unpackSignal(code);

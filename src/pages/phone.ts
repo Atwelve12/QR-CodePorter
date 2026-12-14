@@ -43,6 +43,9 @@ let connectionPath: ConnectionPath = 'unknown';
 const debugEnabled =
   import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
+/** 诊断开关：?relayonly=1 强制只走 TURN 中继 */
+const relayOnly = new URLSearchParams(location.search).has('relayonly');
+
 function setScanHint(message: string, tone: 'idle' | 'warn' | 'error' = 'idle'): void {
   scanHint.textContent = message;
   scanHint.className = `hint${tone === 'idle' ? '' : ` hint--${tone}`}`;
@@ -173,7 +176,7 @@ async function pairWithOffer(rawOffer: string): Promise<void> {
   setChip('#pairChip', '正在建立直连…', 'busy');
 
   // 电脑端配置的 TURN 会随 offer 一起传过来，手机无需再填
-  pc = createPeerConnection(envelope.turn ?? []);
+  pc = createPeerConnection(envelope.turn ?? [], { relayOnly });
   pc.ondatachannel = (event) => {
     attachChannel(event.channel);
   };
@@ -181,7 +184,7 @@ async function pairWithOffer(rawOffer: string): Promise<void> {
   await pc.setRemoteDescription({ type: 'offer', sdp: envelope.sdp });
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
-  await waitForIceComplete(pc);
+  await waitForIceComplete(pc, envelope.turn?.length || relayOnly ? 8000 : 4000);
 
   const packed = await packSignal('answer', localSdp(pc));
   answerCode = packed.code;
