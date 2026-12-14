@@ -1,4 +1,4 @@
-import { formatBytes, toHex, utf8DecodeStrict, utf8Encode } from '../lib/bytes';
+import { formatBytes, sha256Hex, toHex, utf8DecodeStrict, utf8Encode } from '../lib/bytes';
 import { encodeBytes, matrixToSvg, type QrMatrix } from '../lib/qr';
 import { readOfferCode, packSignal, unpackSignal, normalizeSignalCode } from '../lib/signal';
 import { createPeerConnection, detectConnectionPath, localSdp, waitForIceComplete, type ConnectionPath } from '../lib/rtc';
@@ -46,6 +46,28 @@ const debugEnabled =
 /** 诊断开关：?relayonly=1 强制只走 TURN 中继 */
 const relayOnly = new URLSearchParams(location.search).has('relayonly');
 
+/**
+ * 周期性自动发送间隔：每 N 毫秒把当前扫描到的内容发到电脑。
+ * 默认 4 秒，可用 ?interval=毫秒 调整（最小 1 秒）。
+ */
+const AUTO_SEND_INTERVAL_MS = (() => {
+  const raw = Number(new URLSearchParams(location.search).get('interval'));
+  return Number.isFinite(raw) && raw >= 1_000 ? Math.min(raw, 60_000) : 4_000;
+})();
+
+const INTERVAL_LABEL =
+  AUTO_SEND_INTERVAL_MS % 1_000 === 0
+    ? `${AUTO_SEND_INTERVAL_MS / 1_000} 秒`
+    : `${(AUTO_SEND_INTERVAL_MS / 1_000).toFixed(1)} 秒`;
+
+let autoSendTicker: number | null = null;
+/** 当前画面中二维码内容的哈希，用来判断是否换了一个码 */
+let lastScanHash: string | null = null;
+/** 最近一次成功发送的内容哈希，内容没变就不重复发 */
+let lastSent: { hash: string; at: number } | null = null;
+let sending = false;
+let sentCount = 0;
+
 function setScanHint(message: string, tone: 'idle' | 'warn' | 'error' = 'idle'): void {
   scanHint.textContent = message;
   scanHint.className = `hint${tone === 'idle' ? '' : ` hint--${tone}`}`;
@@ -68,6 +90,7 @@ function encodeScannable(text: string): QrMatrix {
 
 async function boot(): Promise<void> {
   wireUi();
+  startAutoSendTicker();
 
   const offerCode = readOfferCode();
   if (!offerCode) {
@@ -148,24 +171,18 @@ function wireUi(): void {
         setScanHint('图片里没有识别到二维码，换一张试试', 'warn');
         return;
       }
-      handleScan(result);
+      void handleScan(result);
     } catch (error) {
       setScanHint(error instanceof Error ? error.message : '图片解析失败', 'error');
     }
   });
 
   sendButton.addEventListener('click', () => {
-    void sendCurrent();
+    void sendCurrent(false);
   });
 
   rescanButton.addEventListener('click', () => {
-    currentScan = null;
-    payloadPanel.hidden = true;
-    progressWrap.hidden = true;
-    progressBar.style.width = '0%';
-    camera?.resume();
-    setChip('#scanChip', camera?.active ? '扫描中…' : '未开始', camera?.active ? 'busy' : 'idle');
-    setScanHint('把取景框对准目标二维码');
+    resetForNextScan();
   });
 }
 
@@ -218,6 +235,9 @@ function attachChannel(channel: RTCDataChannel): void {
       const label = path === 'relay' ? '中继' : '直连';
       setChip('#linkChip', `已连接 · ${label}`, 'ok');
     });
+
+    // 连接建立前就扫到码的话，连上后自动补发
+    if (currentScan) void sendCurrent(true);
   };
   porter.onsas = (sas) => {
     sasValue = sas;
@@ -257,11 +277,21 @@ async function startCamera(): Promise<void> {
   }
 }
 
-function handleScan(result: ScanResult): void {
+async function handleScan(result: ScanResult): Promise<void> {
+  // 扫描器每识别一次会自暂停，这里立即恢复以保持连续扫描
+  camera?.resume();
+
+  const hash = await sha256Hex(result.bytes);
+  // 同一个码会反复被解出：内容没变就忽略
+  if (lastScanHash === hash) return;
+
+  lastScanHash = hash;
   currentScan = result;
-  camera?.pause();
-  setChip('#scanChip', '已识别', 'ok');
-  setScanHint(`识别成功：${result.bytes.length} 字节${result.binary ? '（Byte 模式）' : ''}`);
+
+  setChip('#scanChip', '持续扫描中', 'busy');
+  setScanHint(
+    `已捕获 ${result.bytes.length} 字节${result.binary ? '（Byte 模式）' : ''}，每 ${INTERVAL_LABEL}自动发送一次`,
+  );
 
   const text = utf8DecodeStrict(result.bytes);
   payloadMetrics.replaceChildren(
@@ -278,9 +308,56 @@ function handleScan(result: ScanResult): void {
     }`;
 
   payloadPanel.hidden = false;
-  payloadPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  setChip('#payloadChip', connected ? '待发送' : '等待连接', connected ? 'idle' : 'warn');
-  setText('#sendHint', connected ? '原始字节会通过 DataChannel 二进制直传，不经过 Base64。' : '还在等电脑端连接，连接成功后即可发送。');
+  progressWrap.hidden = true;
+  progressBar.style.width = '0%';
+
+  if (!connected) {
+    setChip('#payloadChip', '等待连接后自动发送', 'warn');
+    setText('#sendHint', `与电脑连接后会每 ${INTERVAL_LABEL}自动发送一次，无需点击。`);
+    return;
+  }
+
+  const alreadySent = lastSent?.hash === hash;
+  setChip(
+    '#payloadChip',
+    alreadySent ? '内容已发送过' : `等待自动发送（每 ${INTERVAL_LABEL}）`,
+    alreadySent ? 'idle' : 'busy',
+  );
+  setText('#sendHint', `无需点击：保持相机对准二维码，每 ${INTERVAL_LABEL}自动发送一次。`);
+}
+
+/** 启动周期性自动发送：每隔 AUTO_SEND_INTERVAL_MS 把当前内容发一次。 */
+function startAutoSendTicker(): void {
+  if (autoSendTicker !== null) return;
+  autoSendTicker = window.setInterval(() => {
+    void flushLatestScan();
+  }, AUTO_SEND_INTERVAL_MS);
+}
+
+/** 到点了：内容有变化才发，没变化就跳过，避免重复刷屏。 */
+async function flushLatestScan(): Promise<void> {
+  if (!currentScan || !porter || !connected || sending) return;
+  const hash = lastScanHash ?? (await sha256Hex(currentScan.bytes));
+  if (lastSent?.hash === hash) return;
+  await sendCurrent(true);
+}
+
+/** 回到扫码状态，准备识别下一个码。 */
+function resetForNextScan(): void {
+  currentScan = null;
+  lastScanHash = null;
+  payloadPanel.hidden = true;
+  progressWrap.hidden = true;
+  progressBar.style.width = '0%';
+
+  if (camera?.active) {
+    camera.resume();
+    setChip('#scanChip', '持续扫描中', 'busy');
+    setScanHint(`把取景框对准二维码，识别后每 ${INTERVAL_LABEL}自动发送一次`);
+  } else {
+    setChip('#scanChip', '未开始', 'idle');
+    setScanHint('点击「开启摄像头扫码」继续');
+  }
 }
 
 function metricRow(label: string, value: string): HTMLDivElement {
@@ -293,29 +370,43 @@ function metricRow(label: string, value: string): HTMLDivElement {
   return wrapper;
 }
 
-async function sendCurrent(): Promise<void> {
+async function sendCurrent(auto = false): Promise<void> {
   if (!currentScan) return;
+
   if (!porter || !connected) {
-    setChip('#payloadChip', '未连接', 'error');
-    setText('#sendHint', '与电脑的连接尚未建立，请先完成配对。');
+    setChip('#payloadChip', '等待连接', 'warn');
+    setText('#sendHint', `与电脑连接后会每 ${INTERVAL_LABEL}自动发送一次，无需点击。`);
     return;
   }
+  if (sending) return;
 
+  sending = true;
+  const bytes = currentScan.bytes;
+  const hash = lastScanHash ?? (await sha256Hex(bytes));
   sendButton.disabled = true;
-  setChip('#payloadChip', '发送中…', 'busy');
+  setChip('#payloadChip', auto ? '自动发送中…' : '发送中…', 'busy');
   progressWrap.hidden = false;
   progressBar.style.width = '35%';
 
   try {
-    await porter.send(currentScan.bytes, '扫描结果');
+    await porter.send(bytes, '扫描结果');
+    lastSent = { hash, at: Date.now() };
+    sentCount += 1;
     progressBar.style.width = '100%';
-    setChip('#payloadChip', '已送达 · 校验通过', 'ok');
-    setText('#sendHint', `电脑端已收到 ${formatBytes(currentScan.bytes.length)}，SHA-256 校验一致。`);
+    setChip('#payloadChip', `已送达 · 每 ${INTERVAL_LABEL}自动发送`, 'ok');
+    setText(
+      '#sendHint',
+      `电脑端已收到 ${formatBytes(bytes.length)}，SHA-256 校验一致。继续扫新的二维码即可。`,
+    );
   } catch (error) {
     progressBar.style.width = '0%';
     setChip('#payloadChip', '发送失败', 'error');
-    setText('#sendHint', error instanceof Error ? error.message : '发送失败');
+    setText(
+      '#sendHint',
+      `${error instanceof Error ? error.message : '发送失败'}（可点「发送到电脑」重试）`,
+    );
   } finally {
+    sending = false;
     sendButton.disabled = false;
   }
 }
@@ -340,6 +431,12 @@ function installDebugApi(): void {
     },
     get path(): ConnectionPath {
       return connectionPath;
+    },
+    get sentCount(): number {
+      return sentCount;
+    },
+    get autoSendIntervalMs(): number {
+      return AUTO_SEND_INTERVAL_MS;
     },
     get lastScan(): { length: number; binary: boolean; version: number } | null {
       return currentScan

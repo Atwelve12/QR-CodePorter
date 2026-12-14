@@ -14,6 +14,8 @@ declare global {
       turn: unknown[];
       path: 'direct' | 'relay' | 'unknown';
       offerSdp: string;
+      sentCount: number;
+      autoSendIntervalMs: number;
       acceptAnswer: (code: string) => Promise<void>;
       sendBytes: (bytes: number[]) => Promise<void>;
       verify: () => Promise<boolean>;
@@ -49,7 +51,7 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
   const phonePage = await phoneContext.newPage();
 
   try {
-    await phonePage.goto(`/phone.html?debug=1#o=${offerCode}`);
+    await phonePage.goto(`/phone.html?debug=1&interval=1000#o=${offerCode}`);
     await phonePage.waitForFunction(() => Boolean(window.__porter?.answerCode), undefined, {
       timeout: 30_000,
     });
@@ -103,14 +105,24 @@ test('手机端解码二维码 → 二进制直传 → 电脑端矢量重绘', a
     await expect(phonePage.locator('#payloadPanel')).toBeVisible();
     await expect(phonePage.locator('#previewKind')).toHaveText('BYTE · 二进制');
 
-    await phonePage.locator('#sendPayload').click();
-    await expect(phonePage.locator('#payloadChip')).toContainText('已送达', { timeout: 30_000 });
+    // 不点任何按钮：周期性自动发送会把内容发出去（测试里间隔调成 1 秒）
+    await expect(phonePage.locator('#payloadChip')).toContainText('已送达', { timeout: 20_000 });
 
     await pcPage.waitForFunction(() => window.__porter?.lastBytes !== null, undefined, {
       timeout: 30_000,
     });
     const received = await pcPage.evaluate(() => Array.from(window.__porter.lastBytes ?? []));
     expect(received).toEqual(payload);
+
+    // 同一张图再放一次：内容没变，不应重复发送
+    expect(await phonePage.evaluate(() => window.__porter.sentCount)).toBe(1);
+    await phonePage.locator('#fileInput').setInputFiles({
+      name: 'payload.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(pngBase64, 'base64'),
+    });
+    await phonePage.waitForTimeout(1_800);
+    expect(await phonePage.evaluate(() => window.__porter.sentCount)).toBe(1);
 
     // 电脑端把渲染结果再解码一次，验证「矢量重绘」字节一致
     expect(await pcPage.evaluate(() => window.__porter.verify())).toBe(true);
