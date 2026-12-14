@@ -145,6 +145,54 @@ pnpm turn:local   # 启动 TURN：127.0.0.1:3478，用户 demo / demo-pass
 
 ---
 
+## TURN 凭据服务（可选 Node.js 后端）
+
+前端是纯静态的；如果不想把 TURN 密码放在前端，可以用仓库自带的 `server/` 服务：
+它在服务端用 Metered REST API 创建**带过期时间**的凭据，只把 ICE 配置下发给浏览器，密钥永远不离开服务器。
+
+### 能力
+
+- 调 `POST /api/v1/turn/credential` 创建凭据，`expiryInSeconds` 默认 `86400`（24 小时）
+- 凭据落盘复用、启动即预创建（Metered 新凭据最长需 2 分钟才在全球生效）
+- 到期前自动轮换（默认提前 12 小时），旧凭据保留到过期，避免会话中途断线
+- `GET /api/usage` 返回每个凭据的请求数 + Metered 真实用量（GB）
+- 频率限制、CORS 白名单、`USAGE_TOKEN` 保护用量接口
+
+### 运行
+
+```bash
+cp server/.env.example server/.env   # 填 METERED_APP_NAME / METERED_SECRET_KEY
+pnpm server                          # 默认 http://127.0.0.1:8787
+```
+
+| 环境变量 | 说明 |
+| :--- | :--- |
+| `METERED_APP_NAME` | Metered 应用名（Dashboard → Developers） |
+| `METERED_SECRET_KEY` | 服务端密钥，**不要**提交到仓库 |
+| `CREDENTIAL_TTL_SECONDS` | 凭据有效期，默认 `86400`（24 小时） |
+| `ROTATE_BEFORE_SECONDS` | 提前轮换时间，默认 `43200`（12 小时） |
+| `ALLOWED_ORIGINS` | 允许的前端来源，逗号分隔 |
+| `USAGE_TOKEN` | `/api/usage` 令牌，留空则不校验 |
+| `DATA_DIR` | 凭据与用量的落盘目录，默认 `.data/` |
+
+### 接口
+
+| 方法 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| GET | `/api/ice-servers` | `{ iceServers, ttlSeconds, expiresAt, label }` |
+| GET | `/api/usage` | `{ totals, credentials[] }`，含每凭据请求数与 `usageInGB` |
+| GET | `/healthz` | 健康检查 |
+
+### 前端如何接
+
+电脑端打开 `pc.html?ice=https://your-server/api/ice-servers`，
+页面会拉取 ICE 配置，并随配对码下发给手机（手机无需再配置）。
+
+> 服务端不返回 `secretKey`，也不返回凭据级 `apiKey`，浏览器只拿得到 ICE 数组。
+> 生产环境请给接口配 HTTPS，并把 `ALLOWED_ORIGINS` 收紧到你的站点域名。
+
+---
+
 ## 技术栈
 
 - **Vite 8 + TypeScript**，无框架，页面逻辑手写，产物约 70 KB（gzip）
@@ -211,7 +259,7 @@ pnpm turn:local     # 本地 TURN 服务器（127.0.0.1:3478，demo / demo-pass�
 ## 已知限制
 
 - **NAT 穿透**：同 Wi-Fi / 局域网最稳；跨网络取决于 NAT 类型，蜂窝网络常常失败。这类情况配置 TURN 中继即可（见上文「跨网络能用吗」），前端仍然留在 Pages。
-- **TURN 需要额外账号**：本项目不带 TURN 服务器，只支持在界面上填写自己的 TURN 凭据。
+- **TURN 需要额外账号**：TURN 服务器需自备（Metered 等），或使用仓库自带的 `server/` 服务签发短期凭据。
 - **电脑端摄像头**：默认配对流程需要电脑摄像头扫描手机上的应答码；没有摄像头时可以复制粘贴应答码完成配对。
 - **单张二维码容量**：最大 2953 字节（版本 40-L）。这也意味着手机能扫到的内容天然在这个范围内。
 - **ECI / Shift-JIS**：重编码统一按 Byte 模式写入原始字节，字节不变，但原码里的 ECI 语义不会保留。
@@ -237,6 +285,12 @@ QR-CodePorter/
 │  └─ styles.css
 ├─ tests/             # 编码往返、SDP 打包等单元测试
 ├─ e2e/               # Playwright 端到端
+├─ server/            # 可选后端：Metered 凭据签发 + 用量统计
+│  ├─ index.mjs       # HTTP 服务（/api/ice-servers、/api/usage、/healthz）
+│  ├─ metered.mjs     # Metered REST API 客户端
+│  ├─ credentials.mjs # 凭据创建 / 缓存 / 轮换
+│  └─ usage.mjs       # 按凭据统计用量
+├─ scripts/           # 本地 TURN、真实 TURN 验证、构建冒烟
 └─ .github/workflows/deploy.yml
 ```
 
@@ -244,7 +298,8 @@ QR-CodePorter/
 
 ## 路线图
 
-- [ ] TURN / WebSocket 中继降级方案（跨网络可用）
+- [x] TURN 中继（含凭据签发服务，跨网络可用）
+- [ ] WebSocket 中继降级方案（无需 TURN 账号）
 - [ ] 多帧二维码（把 > 2953 字节的内容拆成动画序列）
 - [ ] PWA 离线壳 + 扫码历史持久化
 - [ ] 批量导入图片、导出 SVG 合集

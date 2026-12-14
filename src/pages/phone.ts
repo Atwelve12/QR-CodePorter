@@ -184,7 +184,7 @@ async function pairWithOffer(rawOffer: string): Promise<void> {
   await pc.setRemoteDescription({ type: 'offer', sdp: envelope.sdp });
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
-  await waitForIceComplete(pc, envelope.turn?.length || relayOnly ? 8000 : 4000);
+  await waitForIceComplete(pc, envelope.turn?.length || relayOnly ? 10_000 : 4000);
 
   const packed = await packSignal('answer', localSdp(pc));
   answerCode = packed.code;

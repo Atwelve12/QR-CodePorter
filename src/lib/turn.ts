@@ -9,7 +9,7 @@ import type { TurnConfig } from './rtc';
 export const TURN_STORAGE_KEY = 'qr-codeporter:turn:v1';
 
 const TURN_URL_PATTERN = /^turns?:\S+$/i;
-const MAX_URLS = 2;
+const MAX_URLS = 6;
 const MAX_URL_LENGTH = 200;
 const MAX_CREDENTIAL_LENGTH = 100;
 

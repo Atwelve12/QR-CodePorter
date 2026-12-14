@@ -20,10 +20,9 @@ describe('TURN 配置解析', () => {
     expect(() => parseTurnInput({ urls: 'https://turn.example.com' })).toThrow(/turn:/);
   });
 
-  it('拒绝超过两个地址', () => {
-    expect(() =>
-      parseTurnInput({ urls: 'turn:a:1 turn:b:1 turn:c:1' }),
-    ).toThrow(/最多/);
+  it('拒绝超过六个地址', () => {
+    const urls = Array.from({ length: 7 }, (_, index) => `turn:r${index}.example:3478`).join(' ');
+    expect(() => parseTurnInput({ urls })).toThrow(/最多/);
   });
 
   it('拒绝过长的账号信息', () => {

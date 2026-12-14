@@ -75,6 +75,7 @@ export function sanitizeTurn(value: unknown): TurnConfig[] | undefined {
     const record = item as { urls?: unknown; username?: unknown; credential?: unknown };
     const rawUrls = Array.isArray(record.urls) ? record.urls : [record.urls];
     const urls = rawUrls
+      .slice(0, 6)
       .filter((url): url is string => typeof url === 'string')
       .map((url) => url.trim())
       .filter((url) => TURN_URL_PATTERN.test(url) && url.length <= 200);

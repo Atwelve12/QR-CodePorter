@@ -15,6 +15,7 @@ import {
   type TurnConfig,
 } from '../lib/rtc';
 import { describeTurn, loadTurn, parseTurnInput, saveTurn, turnFromUrl } from '../lib/turn';
+import { fetchIceConfig } from '../lib/ice';
 import { Porter, type PorterPayload } from '../lib/porter';
 import { CameraScanner, decodeImageData } from '../lib/scan';
 import {
@@ -106,9 +107,31 @@ function encodeScannable(text: string): QrMatrix {
 }
 
 async function boot(): Promise<void> {
-  applyStoredTurn();
+  await resolveTurnConfig();
   wireUi();
   await startPairing();
+}
+
+/**
+ * TURN 配置来源优先级：?ice=接口 > ?turn=参数/本地保存。
+ * 接口模式下凭据由后端签发（带过期时间），前端不接触任何密钥。
+ */
+async function resolveTurnConfig(): Promise<void> {
+  const endpoint = new URLSearchParams(location.search).get('ice');
+  if (endpoint) {
+    try {
+      turnServers = await fetchIceConfig(endpoint);
+      $<HTMLInputElement>('#turnUrl').value = turnServers[0]?.urls.join(' ') ?? '';
+      updateTurnState();
+      return;
+    } catch (error) {
+      hint(
+        `无法从 ICE 接口获取配置：${error instanceof Error ? error.message : '未知错误'}，已回退到本地配置`,
+        'warn',
+      );
+    }
+  }
+  applyStoredTurn();
 }
 
 function applyStoredTurn(): void {
@@ -258,7 +281,7 @@ async function startPairing(): Promise<void> {
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     // 配置了 TURN 时分配中继地址需要更久，放宽等待上限
-    await waitForIceComplete(pc, turnServers.length > 0 || relayOnly ? 8000 : 4000);
+    await waitForIceComplete(pc, turnServers.length > 0 || relayOnly ? 10_000 : 4000);
 
     const packed = await packSignal('offer', localSdp(pc), {
       turn: turnServers.length > 0 ? turnServers : undefined,

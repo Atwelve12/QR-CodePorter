@@ -168,8 +168,26 @@ test('强制中继：数据经 TURN 转发也能送达', async ({ browser }) => 
   const turn = await startTurnServer();
   try {
     const pcPage = await browser.newPage();
+
+    // 前端通过 ?ice= 从后端服务拉取 ICE 配置（这里用路由桩模拟服务端响应）
+    await pcPage.route('**/api/ice-servers', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          iceServers: [
+            { urls: 'stun:stun.relay.metered.ca:80' },
+            { urls: 'turn:127.0.0.1:3478', username: 'demo', credential: 'demo-pass' },
+          ],
+          ttlSeconds: 86_400,
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+          label: 'test',
+        }),
+      }),
+    );
+
     await pcPage.goto(
-      '/pc.html?debug=1&relayonly=1&turn=turn:127.0.0.1:3478&turnuser=demo&turnpass=demo-pass',
+      `/pc.html?debug=1&relayonly=1&ice=${encodeURIComponent('/api/ice-servers')}`,
     );
     await pcPage.waitForFunction(() => Boolean(window.__porter?.offerCode), undefined, {
       timeout: 30_000,
